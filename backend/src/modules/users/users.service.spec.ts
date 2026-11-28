@@ -35,7 +35,7 @@ describe('UsersService', () => {
   };
 
   function createMockUser(): User {
-    return {
+    return Object.assign(new User(), {
       id: userId,
       roleId,
       fullName: 'Test User',
@@ -44,7 +44,7 @@ describe('UsersService', () => {
       isActive: true,
       createdAt: new Date('2026-01-01T00:00:00Z'),
       updatedAt: new Date('2026-01-01T00:00:00Z'),
-    } as User;
+    });
   }
 
   beforeEach(async () => {
@@ -268,10 +268,9 @@ describe('UsersService', () => {
     it('should update the user full name', async () => {
       const user = createMockUser();
 
-      const updatedUser = {
-        user,
+      const updatedUser = Object.assign(new User(), user, {
         fullName: 'Updated User',
-      };
+      });
 
       mockRepository.findOneBy.mockResolvedValue(user);
 
@@ -286,12 +285,20 @@ describe('UsersService', () => {
         fullName: 'Updated User',
       });
 
+      expect(result.id).toBe(userId);
+      expect(result.roleId).toBe(roleId);
+      expect(result.email).toBe(createInput.email);
       expect(result.fullName).toBe('Updated User');
+      expect(result.isActive).toBe(true);
+
       expect(result).not.toHaveProperty('passwordHash');
+      expect(result).not.toHaveProperty('refreshTokens');
 
       expect(mockRepository.merge).toHaveBeenCalledWith(user, {
         fullName: 'Updated User',
       });
+
+      expect(mockRepository.save).toHaveBeenCalledWith(user);
     });
 
     it('should normalize updated emails', async () => {
