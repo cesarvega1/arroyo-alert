@@ -1,0 +1,114 @@
+import {
+  BadRequestException,
+  ConflictException,
+  InternalServerErrorException,
+} from '@nestjs/common';
+
+import { Test } from '@nestjs/testing';
+import type { TestingModule } from '@nestjs/testing';
+
+import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
+
+import { AuthController } from './auth.controller.js';
+import { AuthService } from './auth.service.js';
+
+describe('AuthController', () => {
+  let controller: AuthController;
+  let module: TestingModule;
+
+  const registerInput = {
+    fullName: 'Test Citizen',
+    email: 'citizen@example.com',
+    password: 'SecurePassword2026',
+  };
+
+  const mockUser = {
+    id: '550e8400-e29b-41d4-a716-446655440000',
+    roleId: '550e8400-e29b-41d4-a716-446655440001',
+    fullName: registerInput.fullName,
+    email: registerInput.email,
+    isActive: true,
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+  };
+
+  const mockAuthService = {
+    register: vi.fn(),
+  };
+
+  beforeEach(async () => {
+    vi.resetAllMocks();
+
+    module = await Test.createTestingModule({
+      controllers: [AuthController],
+      providers: [
+        {
+          provide: AuthService,
+          useValue: mockAuthService,
+        },
+      ],
+    }).compile();
+
+    controller = module.get(AuthController);
+  });
+
+  afterEach(async () => {
+    await module.close();
+  });
+
+  it('should be defined', () => {
+    expect(controller).toBeDefined();
+  });
+
+  describe('register', () => {
+    it('should delegate registration to AuthService', async () => {
+      mockAuthService.register.mockResolvedValue(mockUser);
+
+      await controller.register(registerInput);
+
+      expect(mockAuthService.register).toHaveBeenCalledWith(registerInput);
+
+      expect(mockAuthService.register).toHaveBeenCalledTimes(1);
+    });
+
+    it('should return the registered citizen', async () => {
+      mockAuthService.register.mockResolvedValue(mockUser);
+
+      const result = await controller.register(registerInput);
+
+      expect(result).toEqual(mockUser);
+    });
+
+    it('should propagate invalid registration errors', async () => {
+      mockAuthService.register.mockRejectedValue(
+        new BadRequestException('Invalid registration data'),
+      );
+
+      await expect(controller.register(registerInput)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    });
+
+    it('should propagate duplicate email conflicts', async () => {
+      mockAuthService.register.mockRejectedValue(
+        new ConflictException('Email already registered'),
+      );
+
+      await expect(controller.register(registerInput)).rejects.toBeInstanceOf(
+        ConflictException,
+      );
+    });
+
+    it('should propagate internal server errors', async () => {
+      mockAuthService.register.mockRejectedValue(
+        new InternalServerErrorException(
+          'Registration is currently unavailable',
+        ),
+      );
+
+      await expect(controller.register(registerInput)).rejects.toBeInstanceOf(
+        InternalServerErrorException,
+      );
+    });
+  });
+});
