@@ -26,10 +26,10 @@
     "migration:revert": "npm run build && typeorm migration:revert -d dist/database/data-source.js",
     "migration:show": "npm run build && typeorm migration:show -d dist/database/data-source.js",
     "migration:show:test": "npm run build && cross-env NODE_ENV=test typeorm migration:show -d dist/database/data-source.js",
-"migration:run:test": "npm run build && cross-env NODE_ENV=test typeorm migration:run -d dist/database/data-source.js",
-"migration:revert:test": "npm run build && cross-env NODE_ENV=test typeorm migration:revert -d dist/database/data-source.js",
-"seed": "npm run build && node dist/database/seeds/run-seeds.js",
-"seed:test": "npm run build && cross-env NODE_ENV=test node dist/database/seeds/run-seeds.js"
+    "migration:run:test": "npm run build && cross-env NODE_ENV=test typeorm migration:run -d dist/database/data-source.js",
+    "migration:revert:test": "npm run build && cross-env NODE_ENV=test typeorm migration:revert -d dist/database/data-source.js",
+    "seed": "npm run build && node dist/database/seeds/run-seeds.js",
+    "seed:test": "npm run build && cross-env NODE_ENV=test node dist/database/seeds/run-seeds.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
@@ -37,6 +37,7 @@
     "@nestjs/core": "^12.0.1",
     "@nestjs/platform-express": "^12.0.1",
     "@nestjs/typeorm": "^12.0.3",
+    "argon2": "^0.45.2",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",

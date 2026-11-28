@@ -1,0 +1,70 @@
+import {
+  Injectable,
+  BadRequestException,
+  ConflictException,
+  InternalServerErrorException,
+} from '@nestjs/common';
+
+import { InjectRepository } from '@nestjs/typeorm';
+import type { Repository } from 'typeorm';
+
+import { UsersService } from '../users/users.service.js';
+import type { UserResponseDto } from '../users/dto/user-response.dto.js';
+
+import { Role } from '../roles/entities/role.entity.js';
+import { RoleName } from '../roles/enums/role-name.enum.js';
+
+import { PasswordService } from './services/password.service.js';
+import { registerSchema } from './dto/register.dto.js';
+
+@Injectable()
+export class AuthService {
+  constructor(
+    private readonly usersService: UsersService,
+
+    private readonly passwordService: PasswordService,
+
+    @InjectRepository(Role)
+    private readonly roleRepository: Repository<Role>,
+  ) {}
+
+  async register(input: unknown): Promise<UserResponseDto> {
+    const result = registerSchema.safeParse(input);
+
+    if (!result.success) {
+      throw new BadRequestException(
+        result.error.issues.map((issue) => ({
+          path: issue.path,
+          message: issue.message,
+        })),
+      );
+    }
+
+    const { fullName, email, password } = result.data;
+
+    const existingUser = await this.usersService.findByEmail(email);
+
+    if (existingUser) {
+      throw new ConflictException('Email already registered');
+    }
+
+    const citizenRole = await this.roleRepository.findOneBy({
+      name: RoleName.CITIZEN,
+    });
+
+    if (!citizenRole) {
+      throw new InternalServerErrorException(
+        'Registration is currently unavailable',
+      );
+    }
+
+    const passwordHash = await this.passwordService.hash(password);
+
+    return this.usersService.create({
+      fullName,
+      email,
+      passwordHash,
+      roleId: citizenRole.id,
+    });
+  }
+}
