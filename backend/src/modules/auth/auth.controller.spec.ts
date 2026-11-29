@@ -7,6 +7,8 @@ import {
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 
+import { ThrottlerGuard } from '@nestjs/throttler';
+
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 
 import { AuthController } from './auth.controller.js';
@@ -14,7 +16,7 @@ import { AuthService } from './auth.service.js';
 
 describe('AuthController', () => {
   let controller: AuthController;
-  let module: TestingModule;
+  let module: TestingModule | undefined;
 
   const registerInput = {
     fullName: 'Test Citizen',
@@ -36,8 +38,14 @@ describe('AuthController', () => {
     register: vi.fn(),
   };
 
+  const mockThrottlerGuard = {
+    canActivate: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.resetAllMocks();
+
+    mockThrottlerGuard.canActivate.mockReturnValue(true);
 
     module = await Test.createTestingModule({
       controllers: [AuthController],
@@ -47,13 +55,19 @@ describe('AuthController', () => {
           useValue: mockAuthService,
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(ThrottlerGuard)
+      .useValue(mockThrottlerGuard)
+      .compile();
 
     controller = module.get(AuthController);
   });
 
   afterEach(async () => {
-    await module.close();
+    if (module) {
+      await module.close();
+      module = undefined;
+    }
   });
 
   it('should be defined', () => {

@@ -89,6 +89,26 @@ export class UsersService {
     return user ? toUserResponse(user) : null;
   }
 
+  async findByEmailWithCredentials(email: string): Promise<User | null> {
+    const result = z
+      .string()
+      .transform(normalizeEmail)
+      .pipe(z.email().max(254))
+      .safeParse(email);
+
+    if (!result.success) {
+      throw new BadRequestException('Invalid email address');
+    }
+
+    return this.userRepository
+      .createQueryBuilder('user')
+      .addSelect('user.passwordHash')
+      .where('user.email = :email', {
+        email: result.data,
+      })
+      .getOne();
+  }
+
   async update(id: string, input: unknown): Promise<UserResponseDto> {
     const result = updateUserSchema.safeParse(input);
 
