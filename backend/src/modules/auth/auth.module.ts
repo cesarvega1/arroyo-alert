@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ThrottlerModule } from '@nestjs/throttler';
 
 import { RefreshToken } from './entities/refresh-token.entity.js';
 
@@ -12,7 +13,18 @@ import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([RefreshToken, Role]), UsersModule],
+  imports: [
+    TypeOrmModule.forFeature([RefreshToken, Role]),
+
+    UsersModule,
+
+    ThrottlerModule.forRoot([
+      {
+        ttl: 60000,
+        limit: 5,
+      },
+    ]),
+  ],
 
   controllers: [AuthController],
 
