@@ -4,6 +4,8 @@ import {
   InternalServerErrorException,
 } from '@nestjs/common';
 
+import { ConfigService } from '@nestjs/config';
+
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 
@@ -36,10 +38,17 @@ describe('AuthController', () => {
 
   const mockAuthService = {
     register: vi.fn(),
+    login: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
   };
 
   const mockThrottlerGuard = {
     canActivate: vi.fn(),
+  };
+
+  const mockConfigService = {
+    getOrThrow: vi.fn(),
   };
 
   beforeEach(async () => {
@@ -47,12 +56,29 @@ describe('AuthController', () => {
 
     mockThrottlerGuard.canActivate.mockReturnValue(true);
 
+    mockConfigService.getOrThrow.mockImplementation((key: string) => {
+      switch (key) {
+        case 'app.apiPrefix':
+          return 'api/v1';
+
+        case 'NODE_ENV':
+          return 'test';
+
+        default:
+          throw new Error(`Missing configuration: ${key}`);
+      }
+    });
+
     module = await Test.createTestingModule({
       controllers: [AuthController],
       providers: [
         {
           provide: AuthService,
           useValue: mockAuthService,
+        },
+        {
+          provide: ConfigService,
+          useValue: mockConfigService,
         },
       ],
     })
@@ -123,6 +149,29 @@ describe('AuthController', () => {
       await expect(controller.register(registerInput)).rejects.toBeInstanceOf(
         InternalServerErrorException,
       );
+    });
+
+    it('should not authenticate the user automatically during registration', async () => {
+      mockAuthService.register.mockResolvedValue(mockUser);
+
+      await controller.register(registerInput);
+
+      expect(mockAuthService.login).not.toHaveBeenCalled();
+
+      expect(mockAuthService.refresh).not.toHaveBeenCalled();
+    });
+
+    it('should not expose sensitive fields during registration', async () => {
+      mockAuthService.register.mockResolvedValue(mockUser);
+
+      const result = await controller.register(registerInput);
+
+      expect(result).not.toHaveProperty('password');
+      expect(result).not.toHaveProperty('passwordHash');
+      expect(result).not.toHaveProperty('accessToken');
+      expect(result).not.toHaveProperty('refreshToken');
+      expect(result).not.toHaveProperty('refreshTokens');
+      expect(result).not.toHaveProperty('session');
     });
   });
 });

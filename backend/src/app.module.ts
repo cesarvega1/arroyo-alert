@@ -9,6 +9,7 @@ import { RolesModule } from './modules/roles/roles.module.js';
 import { PermissionsModule } from './modules/permissions/permissions.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import refreshTokenConfig from './config/configuration/refresh-token.config.js';
 
 import { validate } from './config/validators/env.validation.js';
 import { DatabaseModule } from './database/database.module.js';
@@ -22,7 +23,7 @@ import jwtConfig from './config/configuration/jwt.config.js';
     ConfigModule.forRoot({
       isGlobal: true,
       validate,
-      load: [appConfig, databaseConfig, jwtConfig],
+      load: [appConfig, databaseConfig, jwtConfig, refreshTokenConfig],
       skipProcessEnv: true,
       envFilePath: process.env.NODE_ENV === 'test' ? '.env.test' : '.env',
     }),

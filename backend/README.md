@@ -11,6 +11,9 @@ REST API for citizen reporting, flood monitoring, incident management and real-t
 - PostgreSQL 16
 - PostGIS 3.7
 - Zod
+- Argon2id
+- JSON Web Tokens (JWT)
+- Cookie Parser
 - Vitest
 - Supertest
 - Docker
@@ -37,7 +40,25 @@ Generate a JWT access secret with 64 random bytes encoded as hexadecimal:
 openssl rand -hex 64
 ```
 
-Set the generated value as `JWT_ACCESS_SECRET` in the local environment file. Never commit the real environment file or its secret value.
+Use independent JWT secrets for each environment.
+
+Set the generated value as `JWT_ACCESS_SECRET` in the corresponding local environment file.
+
+Never commit real environment files or secret values.
+
+### Authentication Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| JWT_ACCESS_SECRET | Required | 128-character hexadecimal secret |
+| JWT_ACCESS_EXPIRES_IN | 900 | Access token lifetime in seconds |
+| JWT_ISSUER | Required | JWT issuer |
+| JWT_AUDIENCE | Required | JWT audience |
+| REFRESH_TOKEN_EXPIRES_IN | 604800 | Absolute session lifetime in seconds |
+
+Access token expiration must be between 60 and 900 seconds.
+
+Refresh token expiration must be between 86400 and 604800 seconds.
 
 ## Database Environments
 
@@ -65,10 +86,38 @@ npm run migration:create -- src/database/migrations/MigrationName
 
 Automatic schema synchronization is disabled. All database schema changes must be managed through migrations.
 
+The refresh token session tracking migration introduces:
+
+- Session family identifiers.
+- Replacement token references.
+- Unique token hash constraints.
+- Session family indexes.
+- A partial unique index preventing multiple non-revoked tokens within the same family.
+
+## Database Seeders
+
+Initialize roles and permissions:
+
+```bash
+npm run seed
+```
+
+Initialize the testing database:
+
+```bash
+npm run seed:test
+```
+
 ## Running the Application
 
 ```bash
 npm run start:dev
+```
+
+Default API URL:
+
+```text
+http://localhost:3000/api/v1
 ```
 
 ## API Endpoints
@@ -77,25 +126,291 @@ npm run start:dev
 |---|---|---|
 | GET | /api/v1 | API information |
 | GET | /api/v1/health | Application and database health |
+| POST | /api/v1/auth/register | Citizen registration |
+| POST | /api/v1/auth/login | User authentication |
+| POST | /api/v1/auth/refresh | Session renewal |
+| POST | /api/v1/auth/logout | Session revocation |
 
 The health endpoint returns HTTP 200 when PostgreSQL is available and HTTP 503 when the database health query fails.
 
+## Authentication
+
+The authentication system implements:
+
+- Citizen registration.
+- Argon2id password hashing.
+- Short-lived JWT access tokens.
+- Cryptographically secure opaque refresh tokens.
+- SHA-256 refresh token hashing.
+- Persistent session families.
+- Transactional token rotation.
+- Refresh token reuse detection.
+- Session revocation.
+- HttpOnly cookies.
+- CSRF protection through a mandatory custom header.
+- Authentication rate limiting.
+
+### Register
+
+```http
+POST /api/v1/auth/register
+Content-Type: application/json
+```
+
+Request:
+
+```json
+{
+  "fullName": "Example Citizen",
+  "email": "citizen@example.com",
+  "password": "ExamplePassword2026"
+}
+```
+
+Successful response:
+
+```http
+201 Created
+```
+
+Registration automatically assigns the CITIZEN role.
+
+Registration does not automatically create an authenticated session.
+
+### Login
+
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+X-CSRF-Protection: 1
+```
+
+Request:
+
+```json
+{
+  "email": "citizen@example.com",
+  "password": "ExamplePassword2026"
+}
+```
+
+Successful response:
+
+```http
+200 OK
+Cache-Control: no-store
+```
+
+The response body contains:
+
+- Access token.
+- Token type.
+- Access token expiration.
+- Public user information.
+
+The refresh token is delivered separately through an HttpOnly cookie and is never included in the JSON response.
+
+### Refresh
+
+```http
+POST /api/v1/auth/refresh
+X-CSRF-Protection: 1
+```
+
+The client must provide the refresh token cookie.
+
+Successful response:
+
+```http
+200 OK
+Cache-Control: no-store
+```
+
+A successful refresh:
+
+1. Validates the current refresh token.
+2. Revokes the previous token.
+3. Creates a replacement token.
+4. Preserves the original session expiration.
+5. Generates a new access token.
+6. Updates the refresh token cookie.
+
+Invalid, expired, or reused refresh tokens are rejected with HTTP 401.
+
+Reuse detection revokes the affected session family.
+
+### Logout
+
+```http
+POST /api/v1/auth/logout
+X-CSRF-Protection: 1
+```
+
+Successful response:
+
+```http
+204 No Content
+Cache-Control: no-store
+```
+
+Logout revokes the associated refresh token family and clears the refresh token cookie.
+
+Repeated logout requests are idempotent, subject to rate limiting.
+
+Independent session families remain unaffected.
+
+## Refresh Token Security
+
+Refresh tokens are generated using 64 cryptographically secure random bytes encoded as hexadecimal.
+
+Only SHA-256 token hashes are persisted in PostgreSQL.
+
+Each successful login creates an independent session family.
+
+Refresh token rotation and session revocation use database transactions and pessimistic locking to coordinate concurrent operations.
+
+The original session expiration is preserved during rotation.
+
+Reusing a previously revoked refresh token invalidates the corresponding session family.
+
+## Cookie Security
+
+| Attribute | Configuration |
+|---|---|
+| Name | refresh_token |
+| HttpOnly | true |
+| Secure | Enabled in production |
+| SameSite | Strict |
+| Path | /api/v1/auth |
+| Domain | Not explicitly configured |
+| Expiration | Absolute session expiration |
+
+The cookie path is derived from the configured API prefix.
+
+Production environments must use HTTPS.
+
+## CSRF Protection
+
+Login, refresh and logout require:
+
+```http
+X-CSRF-Protection: 1
+```
+
+Requests without the required header or with an invalid value are rejected with HTTP 403.
+
+This custom header is not a cryptographic secret.
+
+Its effectiveness depends on restrictive CORS configuration and browser enforcement.
+
+The initial web deployment should use a same-site frontend and backend architecture.
+
+## Rate Limiting
+
+Login, refresh and logout are protected by rate limiting.
+
+The current limit is five requests per minute per client IP for each endpoint.
+
+Excessive requests return HTTP 429.
+
+The current rate limiter uses in-memory storage.
+
+## Security Considerations and Production Requirements
+
+The following considerations must be addressed before production deployment:
+
+- Configure restrictive CORS policies.
+- Enforce HTTPS.
+- Configure trusted proxies appropriately.
+- Introduce distributed rate limiting when running multiple API instances.
+- Implement registration abuse protection.
+- Define expired session cleanup and retention policies.
+- Preserve revoked token records long enough to support reuse detection.
+- Implement security event monitoring and session revocation auditing.
+- Prevent sensitive authentication data from appearing in application logs.
+- Handle compensating session revocation failures.
+- Coordinate refresh requests on the frontend to prevent accidental concurrent token reuse.
+
+Previously issued access tokens remain valid until their expiration after logout.
+
+Immediate JWT invalidation is not implemented in the current authentication flow.
+
+Authentication and authorization guards are managed in subsequent development tasks.
+
+The session tracking migration must be reviewed before applying it to an existing database containing legacy refresh token records.
+
 ## Testing
+
+Run unit tests:
 
 ```bash
 npm run test
-npm run test:cov
+```
+
+Run end-to-end tests:
+
+```bash
 npm run test:e2e
 ```
 
-Unit tests use mocked dependencies. End-to-end tests use an isolated PostgreSQL database with PostGIS.
+Generate unit test coverage:
+
+```bash
+npm run test -- --coverage
+```
+
+Generate E2E test coverage:
+
+```bash
+npm run test:e2e -- --coverage
+```
+
+Unit tests use mocked dependencies.
+
+End-to-end tests use an isolated PostgreSQL database with PostGIS.
 
 Database migrations must be applied to the testing database before running E2E tests.
+
+### Authentication Test Coverage
+
+Authentication tests cover:
+
+- Citizen registration.
+- Password hashing and credential verification.
+- JWT generation and validation.
+- Environment configuration validation.
+- Refresh token generation and hashing.
+- Session persistence.
+- Transactional token rotation.
+- Concurrent refresh requests.
+- Refresh token reuse detection.
+- Expired and invalid tokens.
+- Inactive users.
+- Transaction rollback.
+- Session isolation.
+- Cookie security.
+- CSRF protection.
+- Logout and session revocation.
+- Rate limiting.
+
+### AA-016 Validation Snapshot
+
+| Metric | Result |
+|---|---|
+| Unit tests | 381 passed |
+| E2E tests | 156 passed |
+| Automated tests | 537 passed |
+| Manual validation | 10 passed |
+| Unit test line coverage | 72.43% |
+| E2E line coverage | 92.76% |
+
+Unit and E2E coverage are measured independently.
 
 ## Code Quality
 
 ```bash
 npm run format
+npx prettier --check "src/**/*.ts" "test/**/*.ts"
 npm run lint -- --deny-warnings
 npm run build
 ```
@@ -117,9 +432,12 @@ GitHub Actions validates:
 ## Architecture Principles
 
 - Modular architecture
+- SOLID principles
 - Separation of concerns
+- Dependency injection
 - Environment isolation
 - Migration-based database management
 - Secure configuration
+- Defense in depth
 - Automated testing
 - Continuous integration

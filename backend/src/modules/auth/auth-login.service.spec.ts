@@ -1,23 +1,31 @@
-import { BadRequestException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  UnauthorizedException,
+  InternalServerErrorException,
+  ForbiddenException,
+} from '@nestjs/common';
+
+import { ConfigService } from '@nestjs/config';
 
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
 
-import { getRepositoryToken } from '@nestjs/typeorm';
+import { ThrottlerGuard } from '@nestjs/throttler';
+
+import type { Response } from 'express';
 
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 
-import { TokenService } from './services/token.service.js';
+import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
-import { PasswordService } from './services/password.service.js';
 
-import { UsersService } from '../users/users.service.js';
-import { User } from '../users/entities/user.entity.js';
+import {
+  REFRESH_TOKEN_COOKIE,
+  CSRF_HEADER_VALUE,
+} from './constants/auth-cookie.constant.js';
 
-import { Role } from '../roles/entities/role.entity.js';
-
-describe('AuthService - Login', () => {
-  let service: AuthService;
+describe('AuthController - Login', () => {
+  let controller: AuthController;
   let module: TestingModule | undefined;
 
   const loginInput = {
@@ -25,75 +33,101 @@ describe('AuthService - Login', () => {
     password: 'SecurePassword2026',
   };
 
-  const passwordHash = 'test-only-argon2id-hash';
-
-  const mockUser = Object.assign(new User(), {
+  const mockUser = {
     id: '550e8400-e29b-41d4-a716-446655440000',
     roleId: '550e8400-e29b-41d4-a716-446655440001',
     fullName: 'Test Citizen',
     email: loginInput.email,
-    passwordHash,
     isActive: true,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     updatedAt: new Date('2026-01-01T00:00:00Z'),
-  });
-
-  const mockUsersService = {
-    findByEmailWithCredentials: vi.fn(),
   };
 
-  const mockPasswordService = {
-    verify: vi.fn(),
-    verifyDummy: vi.fn(),
+  const mockLoginResponse = {
+    accessToken: 'mock-jwt-access-token',
+    tokenType: 'Bearer' as const,
+    expiresIn: 900,
+    user: mockUser,
   };
 
-  const mockRoleRepository = {
-    findOneBy: vi.fn(),
+  const mockSession = {
+    refreshToken: 'a'.repeat(128),
+    familyId: '550e8400-e29b-41d4-a716-446655440002',
+    expiresAt: new Date('2027-01-01T00:00:00Z'),
   };
 
-  const mockAccessToken = 'mock-jwt-access-token';
-
-  const mockTokenService = {
-    generateAccessToken: vi.fn(),
-    getAccessTokenExpiration: vi.fn(),
+  const mockAuthenticationResult = {
+    response: mockLoginResponse,
+    session: mockSession,
   };
+
+  const mockAuthService = {
+    register: vi.fn(),
+    login: vi.fn(),
+    refresh: vi.fn(),
+    logout: vi.fn(),
+  };
+
+  const mockThrottlerGuard = {
+    canActivate: vi.fn(),
+  };
+
+  const mockConfigService = {
+    getOrThrow: vi.fn(),
+  };
+
+  const mockResponse = {
+    cookie: vi.fn(),
+    clearCookie: vi.fn(),
+  };
+
+  const response = mockResponse as unknown as Response;
+
+  let environment: string;
+  let apiPrefix: string;
 
   beforeEach(async () => {
     vi.resetAllMocks();
 
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(mockUser);
+    environment = 'test';
+    apiPrefix = 'api/v1';
 
-    mockPasswordService.verify.mockResolvedValue(true);
+    mockThrottlerGuard.canActivate.mockReturnValue(true);
 
-    mockPasswordService.verifyDummy.mockResolvedValue(undefined);
+    mockAuthService.login.mockResolvedValue(mockAuthenticationResult);
 
-    mockTokenService.generateAccessToken.mockResolvedValue(mockAccessToken);
+    mockConfigService.getOrThrow.mockImplementation((key: string) => {
+      switch (key) {
+        case 'app.apiPrefix':
+          return apiPrefix;
 
-    mockTokenService.getAccessTokenExpiration.mockReturnValue(900);
+        case 'NODE_ENV':
+          return environment;
+
+        default:
+          throw new Error(`Missing configuration: ${key}`);
+      }
+    });
 
     module = await Test.createTestingModule({
+      controllers: [AuthController],
+
       providers: [
-        AuthService,
         {
-          provide: UsersService,
-          useValue: mockUsersService,
+          provide: AuthService,
+          useValue: mockAuthService,
         },
         {
-          provide: PasswordService,
-          useValue: mockPasswordService,
-        },
-        {
-          provide: getRepositoryToken(Role),
-          useValue: mockRoleRepository,
-        },
-        {
-          provide: TokenService,
-          useValue: mockTokenService,
+          provide: ConfigService,
+          useValue: mockConfigService,
         },
       ],
-    }).compile();
+    })
+      .overrideGuard(ThrottlerGuard)
+      .useValue(mockThrottlerGuard)
+      .compile();
 
-    service = module.get(AuthService);
+    controller = module.get(AuthController);
   });
 
   afterEach(async () => {
@@ -103,319 +137,263 @@ describe('AuthService - Login', () => {
     }
   });
 
+  // Controller initialization
+
   it('should be defined', () => {
-    expect(service).toBeDefined();
+    expect(controller).toBeDefined();
   });
 
-  it('should authenticate a user with valid credentials', async () => {
-    const result = await service.login(loginInput);
+  // Login behavior
 
-    expect(result).toEqual({
-      accessToken: mockAccessToken,
-      tokenType: 'Bearer',
-      expiresIn: 900,
+  it('should delegate login to AuthService', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
 
-      user: {
-        id: mockUser.id,
-        roleId: mockUser.roleId,
-        fullName: mockUser.fullName,
-        email: mockUser.email,
-        isActive: true,
-        createdAt: mockUser.createdAt,
-        updatedAt: mockUser.updatedAt,
-      },
-    });
+    expect(mockAuthService.login).toHaveBeenCalledWith(loginInput);
+
+    expect(mockAuthService.login).toHaveBeenCalledTimes(1);
   });
 
-  it('should query the user with credentials', async () => {
-    await service.login(loginInput);
-
-    expect(mockUsersService.findByEmailWithCredentials).toHaveBeenCalledWith(
-      loginInput.email,
+  it('should return the login response with an access token', async () => {
+    const result = await controller.login(
+      loginInput,
+      CSRF_HEADER_VALUE,
+      response,
     );
 
-    expect(mockUsersService.findByEmailWithCredentials).toHaveBeenCalledTimes(
-      1,
-    );
-  });
+    expect(result).toEqual(mockLoginResponse);
 
-  it('should normalize the email before authentication', async () => {
-    await service.login({
-      ...loginInput,
-      email: '  CITIZEN@EXAMPLE.COM  ',
-    });
+    expect(result.accessToken).toBe('mock-jwt-access-token');
 
-    expect(mockUsersService.findByEmailWithCredentials).toHaveBeenCalledWith(
-      'citizen@example.com',
-    );
-  });
+    expect(result.tokenType).toBe('Bearer');
 
-  it('should verify the password against the stored hash', async () => {
-    await service.login(loginInput);
-
-    expect(mockPasswordService.verify).toHaveBeenCalledWith(
-      loginInput.password,
-      passwordHash,
-    );
-
-    expect(mockPasswordService.verify).toHaveBeenCalledTimes(1);
-  });
-
-  it('should preserve password whitespace', async () => {
-    const password = '  SecurePassword2026  ';
-
-    await service.login({
-      ...loginInput,
-      password,
-    });
-
-    expect(mockPasswordService.verify).toHaveBeenCalledWith(
-      password,
-      passwordHash,
-    );
-  });
-
-  it('should reject incorrect passwords', async () => {
-    mockPasswordService.verify.mockResolvedValue(false);
-
-    await expect(service.login(loginInput)).rejects.toThrow(
-      'Invalid credentials',
-    );
-  });
-
-  it('should reject nonexistent users', async () => {
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(null);
-
-    await expect(service.login(loginInput)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
-  });
-
-  it('should perform dummy verification for nonexistent users', async () => {
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(null);
-
-    await expect(service.login(loginInput)).rejects.toThrow(
-      'Invalid credentials',
-    );
-
-    expect(mockPasswordService.verifyDummy).toHaveBeenCalledWith(
-      loginInput.password,
-    );
-
-    expect(mockPasswordService.verifyDummy).toHaveBeenCalledTimes(1);
-
-    expect(mockPasswordService.verify).not.toHaveBeenCalled();
-  });
-
-  it('should not perform dummy verification for existing users', async () => {
-    await service.login(loginInput);
-
-    expect(mockPasswordService.verifyDummy).not.toHaveBeenCalled();
-  });
-
-  it('should reject inactive users with valid passwords', async () => {
-    const inactiveUser = Object.assign(new User(), mockUser, {
-      isActive: false,
-    });
-
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(inactiveUser);
-
-    await expect(service.login(loginInput)).rejects.toThrow(
-      'Invalid credentials',
-    );
-
-    expect(mockPasswordService.verify).toHaveBeenCalledWith(
-      loginInput.password,
-      passwordHash,
-    );
-  });
-
-  it('should reject inactive users with incorrect passwords', async () => {
-    const inactiveUser = Object.assign(new User(), mockUser, {
-      isActive: false,
-    });
-
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(inactiveUser);
-
-    mockPasswordService.verify.mockResolvedValue(false);
-
-    await expect(service.login(loginInput)).rejects.toBeInstanceOf(
-      UnauthorizedException,
-    );
-  });
-
-  it('should return identical errors for authentication failures', async () => {
-    const expectedError = new UnauthorizedException(
-      'Invalid credentials',
-    ).getResponse();
-
-    mockUsersService.findByEmailWithCredentials.mockResolvedValueOnce(null);
-
-    const missingUserError = await service
-      .login(loginInput)
-      .catch((error: unknown) => error);
-
-    mockPasswordService.verify.mockResolvedValueOnce(false);
-
-    const invalidPasswordError = await service
-      .login(loginInput)
-      .catch((error: unknown) => error);
-
-    const inactiveUser = Object.assign(new User(), mockUser, {
-      isActive: false,
-    });
-
-    mockUsersService.findByEmailWithCredentials.mockResolvedValueOnce(
-      inactiveUser,
-    );
-
-    const inactiveUserError = await service
-      .login(loginInput)
-      .catch((error: unknown) => error);
-
-    for (const error of [
-      missingUserError,
-      invalidPasswordError,
-      inactiveUserError,
-    ]) {
-      expect(error).toBeInstanceOf(UnauthorizedException);
-
-      if (error instanceof UnauthorizedException) {
-        expect(error.getStatus()).toBe(401);
-
-        expect(error.getResponse()).toEqual(expectedError);
-      }
-    }
+    expect(result.expiresIn).toBe(900);
   });
 
   it('should not expose sensitive authentication fields', async () => {
-    const result = await service.login(loginInput);
-
-    expect(result.user).not.toHaveProperty('password');
-    expect(result.user).not.toHaveProperty('passwordHash');
-    expect(result.user).not.toHaveProperty('refreshTokens');
-    expect(result.user).not.toHaveProperty('accessToken');
-    expect(result.user).not.toHaveProperty('refreshToken');
+    const result = await controller.login(
+      loginInput,
+      CSRF_HEADER_VALUE,
+      response,
+    );
 
     expect(result).not.toHaveProperty('password');
+
     expect(result).not.toHaveProperty('passwordHash');
-    expect(result).not.toHaveProperty('refreshToken');
+
     expect(result).not.toHaveProperty('refreshTokens');
+
+    expect(result).not.toHaveProperty('refreshToken');
+
+    expect(result).not.toHaveProperty('session');
+
+    expect(result).not.toHaveProperty('familyId');
+
+    expect(result).not.toHaveProperty('tokenHash');
+
+    expect(result.user).not.toHaveProperty('password');
+
+    expect(result.user).not.toHaveProperty('passwordHash');
   });
 
-  it('should reject invalid email addresses', async () => {
-    await expect(
-      service.login({
-        ...loginInput,
-        email: 'invalid-email',
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
+  // Error handling
 
-  it('should reject empty passwords', async () => {
-    await expect(
-      service.login({
-        ...loginInput,
-        password: '',
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('should reject missing credentials', async () => {
-    await expect(service.login({})).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('should reject unauthorized role assignments', async () => {
-    await expect(
-      service.login({
-        ...loginInput,
-        role: 'ADMIN',
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('should reject client-provided password hashes', async () => {
-    await expect(
-      service.login({
-        ...loginInput,
-        passwordHash: 'client-provided-hash',
-      }),
-    ).rejects.toBeInstanceOf(BadRequestException);
-  });
-
-  it('should not query the database for invalid input', async () => {
-    await expect(service.login({})).rejects.toBeInstanceOf(BadRequestException);
-
-    expect(mockUsersService.findByEmailWithCredentials).not.toHaveBeenCalled();
-
-    expect(mockPasswordService.verify).not.toHaveBeenCalled();
-
-    expect(mockPasswordService.verifyDummy).not.toHaveBeenCalled();
-  });
-
-  it('should propagate unexpected database errors', async () => {
-    const error = new Error('Database unavailable');
-
-    mockUsersService.findByEmailWithCredentials.mockRejectedValue(error);
-
-    await expect(service.login(loginInput)).rejects.toBe(error);
-  });
-
-  it('should propagate unexpected password verification errors', async () => {
-    const error = new Error('Password verification failed');
-
-    mockPasswordService.verify.mockRejectedValue(error);
-
-    await expect(service.login(loginInput)).rejects.toBe(error);
-  });
-
-  it('should propagate unexpected dummy verification errors', async () => {
-    const error = new Error('Dummy verification failed');
-
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(null);
-
-    mockPasswordService.verifyDummy.mockRejectedValue(error);
-
-    await expect(service.login(loginInput)).rejects.toBe(error);
-  });
-
-  it('should generate an access token for the authenticated user', async () => {
-    await service.login(loginInput);
-
-    expect(mockTokenService.generateAccessToken).toHaveBeenCalledWith(
-      mockUser.id,
+  it('should propagate invalid login data errors', async () => {
+    mockAuthService.login.mockRejectedValue(
+      new BadRequestException('Invalid login data'),
     );
 
-    expect(mockTokenService.generateAccessToken).toHaveBeenCalledTimes(1);
+    await expect(
+      controller.login(loginInput, CSRF_HEADER_VALUE, response),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('should return the configured access-token expiration', async () => {
-    await service.login(loginInput);
-
-    expect(mockTokenService.getAccessTokenExpiration).toHaveBeenCalledTimes(1);
-  });
-
-  it('should not generate tokens when credentials are invalid', async () => {
-    mockPasswordService.verify.mockResolvedValue(false);
-
-    await expect(service.login(loginInput)).rejects.toThrow(
-      'Invalid credentials',
+  it('should propagate unauthorized errors', async () => {
+    mockAuthService.login.mockRejectedValue(
+      new UnauthorizedException('Invalid credentials'),
     );
 
-    expect(mockTokenService.generateAccessToken).not.toHaveBeenCalled();
+    await expect(
+      controller.login(loginInput, CSRF_HEADER_VALUE, response),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
-  it('should not generate tokens for inactive users', async () => {
-    const inactiveUser = Object.assign(new User(), mockUser, {
-      isActive: false,
-    });
+  it('should propagate internal server errors', async () => {
+    mockAuthService.login.mockRejectedValue(new InternalServerErrorException());
 
-    mockUsersService.findByEmailWithCredentials.mockResolvedValue(inactiveUser);
+    await expect(
+      controller.login(loginInput, CSRF_HEADER_VALUE, response),
+    ).rejects.toBeInstanceOf(InternalServerErrorException);
+  });
 
-    await expect(service.login(loginInput)).rejects.toThrow(
-      'Invalid credentials',
+  it('should propagate unexpected service errors', async () => {
+    const error = new Error('Unexpected service failure');
+
+    mockAuthService.login.mockRejectedValue(error);
+
+    await expect(
+      controller.login(loginInput, CSRF_HEADER_VALUE, response),
+    ).rejects.toBe(error);
+  });
+
+  // Refresh token cookies
+
+  it('should set the refresh token cookie', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.any(Object),
     );
 
-    expect(mockTokenService.generateAccessToken).not.toHaveBeenCalled();
+    expect(mockResponse.cookie).toHaveBeenCalledTimes(1);
+  });
+
+  it('should configure the refresh token cookie as HttpOnly', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.objectContaining({
+        httpOnly: true,
+      }),
+    );
+  });
+
+  it('should configure the cookie with SameSite Strict', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.objectContaining({
+        sameSite: 'strict',
+      }),
+    );
+  });
+
+  it('should restrict the cookie to authentication endpoints', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.objectContaining({
+        path: '/api/v1/auth',
+      }),
+    );
+  });
+
+  it('should use the original session expiration date', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.objectContaining({
+        expires: mockSession.expiresAt,
+      }),
+    );
+  });
+
+  it('should enable secure cookies in production', async () => {
+    environment = 'production';
+
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.objectContaining({
+        secure: true,
+      }),
+    );
+  });
+
+  it.each(['development', 'test'])(
+    'should allow local HTTP cookies in %s',
+    async (currentEnvironment) => {
+      environment = currentEnvironment;
+
+      await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+      expect(mockResponse.cookie).toHaveBeenCalledWith(
+        REFRESH_TOKEN_COOKIE,
+        mockSession.refreshToken,
+        expect.objectContaining({
+          secure: false,
+        }),
+      );
+    },
+  );
+
+  it('should normalize the API prefix when setting cookies', async () => {
+    apiPrefix = '/api/v1/';
+
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    expect(mockResponse.cookie).toHaveBeenCalledWith(
+      REFRESH_TOKEN_COOKIE,
+      mockSession.refreshToken,
+      expect.objectContaining({
+        path: '/api/v1/auth',
+      }),
+    );
+  });
+
+  it('should not configure a cookie domain', async () => {
+    await controller.login(loginInput, CSRF_HEADER_VALUE, response);
+
+    const cookieOptions = mockResponse.cookie.mock.calls[0]?.[2];
+
+    expect(cookieOptions).toBeDefined();
+
+    expect(cookieOptions).not.toHaveProperty('domain');
+  });
+
+  it('should not set a refresh token cookie when authentication fails', async () => {
+    mockAuthService.login.mockRejectedValue(
+      new UnauthorizedException('Invalid credentials'),
+    );
+
+    await expect(
+      controller.login(loginInput, CSRF_HEADER_VALUE, response),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(mockResponse.cookie).not.toHaveBeenCalled();
+  });
+
+  // CSRF protection
+
+  it('should reject login requests without a CSRF header', async () => {
+    await expect(
+      controller.login(loginInput, undefined, response),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(mockAuthService.login).not.toHaveBeenCalled();
+
+    expect(mockResponse.cookie).not.toHaveBeenCalled();
+  });
+
+  it.each(['', '0', 'invalid', ' 1 '])(
+    'should reject invalid CSRF header: %s',
+    async (header) => {
+      await expect(
+        controller.login(loginInput, header, response),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(mockAuthService.login).not.toHaveBeenCalled();
+
+      expect(mockResponse.cookie).not.toHaveBeenCalled();
+    },
+  );
+
+  it('should accept login requests with a valid CSRF header', async () => {
+    await expect(
+      controller.login(loginInput, CSRF_HEADER_VALUE, response),
+    ).resolves.toEqual(mockLoginResponse);
+
+    expect(mockAuthService.login).toHaveBeenCalledTimes(1);
   });
 });

@@ -29,7 +29,7 @@ describe('Security Database (integration)', () => {
 
   beforeAll(async () => {
     if (process.env.NODE_ENV !== 'test') {
-      throw new Error('Tests must run in the testing environment');
+      throw new Error('Unsafe testing environment');
     }
 
     const moduleFixture = await Test.createTestingModule({
@@ -125,8 +125,11 @@ describe('Security Database (integration)', () => {
     return repository.save(
       repository.create({
         userId,
-        tokenHash: 'test-only-token-hash',
+        familyId: randomUUID(),
+        tokenHash: randomUUID(),
         expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+        replacedById: null,
       }),
     );
   }
@@ -292,5 +295,119 @@ describe('Security Database (integration)', () => {
 
     expect(storedUser.passwordHash).toBeUndefined();
     expect(storedToken.tokenHash).toBeUndefined();
+  });
+  it('should persist refresh token family identifiers', async () => {
+    const role = await createRole();
+    const user = await createUser(role.id);
+    const token = await createRefreshToken(user.id);
+
+    const storedToken = await queryRunner.manager
+      .getRepository(RefreshToken)
+      .findOneByOrFail({ id: token.id });
+
+    expect(storedToken.familyId).toBe(token.familyId);
+    expect(storedToken.revokedAt).toBeNull();
+    expect(storedToken.replacedById).toBeNull();
+  });
+
+  it('should reject duplicate refresh token hashes', async () => {
+    const role = await createRole();
+    const user = await createUser(role.id);
+    const token = await createRefreshToken(user.id);
+
+    const repository = queryRunner.manager.getRepository(RefreshToken);
+
+    await expect(
+      repository.insert({
+        userId: user.id,
+        familyId: randomUUID(),
+        tokenHash: token.tokenHash,
+        expiresAt: new Date(Date.now() + 60_000),
+      }),
+    ).rejects.toMatchObject({
+      driverError: {
+        code: '23505',
+        constraint: 'UQ_refresh_tokens_token_hash',
+      },
+    });
+  });
+
+  it('should reject multiple active tokens in the same family', async () => {
+    const role = await createRole();
+    const user = await createUser(role.id);
+    const token = await createRefreshToken(user.id);
+
+    const repository = queryRunner.manager.getRepository(RefreshToken);
+
+    await expect(
+      repository.insert({
+        userId: user.id,
+        familyId: token.familyId,
+        tokenHash: randomUUID(),
+        expiresAt: new Date(Date.now() + 60_000),
+        revokedAt: null,
+      }),
+    ).rejects.toMatchObject({
+      driverError: {
+        code: '23505',
+        constraint: 'UQ_refresh_tokens_active_family',
+      },
+    });
+  });
+
+  it('should allow a replacement after revoking the previous token', async () => {
+    const role = await createRole();
+    const user = await createUser(role.id);
+    const token = await createRefreshToken(user.id);
+
+    const repository = queryRunner.manager.getRepository(RefreshToken);
+
+    await repository.update(token.id, {
+      revokedAt: new Date(),
+    });
+
+    const replacement = await repository.save(
+      repository.create({
+        userId: user.id,
+        familyId: token.familyId,
+        tokenHash: randomUUID(),
+        expiresAt: token.expiresAt,
+        revokedAt: null,
+        replacedById: null,
+      }),
+    );
+
+    await repository.update(token.id, {
+      replacedById: replacement.id,
+    });
+
+    const previousToken = await repository.findOneByOrFail({
+      id: token.id,
+    });
+
+    expect(previousToken.revokedAt).toBeInstanceOf(Date);
+    expect(previousToken.replacedById).toBe(replacement.id);
+    expect(replacement.familyId).toBe(token.familyId);
+    expect(replacement.revokedAt).toBeNull();
+    expect(replacement.expiresAt).toEqual(token.expiresAt);
+  });
+
+  it('should reject nonexistent replacement token references', async () => {
+    const role = await createRole();
+    const user = await createUser(role.id);
+    const token = await createRefreshToken(user.id);
+
+    const repository = queryRunner.manager.getRepository(RefreshToken);
+
+    await expect(
+      repository.update(token.id, {
+        replacedById: randomUUID(),
+      }),
+    ).rejects.toMatchObject({
+      driverError: {
+        code: '23503',
+        constraint: 'FK_860225ddfe4588a6d26e31b0c21',
+      },
+    });
   });
 });
