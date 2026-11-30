@@ -1,16 +1,29 @@
 import { Module } from '@nestjs/common';
+
+import { ConfigModule } from '@nestjs/config';
+import type { ConfigType } from '@nestjs/config';
+
 import { TypeOrmModule } from '@nestjs/typeorm';
+
 import { ThrottlerModule } from '@nestjs/throttler';
+
+import { JwtModule } from '@nestjs/jwt';
+
+import jwtConfig from '../../config/configuration/jwt.config.js';
 
 import { RefreshToken } from './entities/refresh-token.entity.js';
 
 import { Role } from '../roles/entities/role.entity.js';
+
 import { UsersModule } from '../users/users.module.js';
 
 import { AuthController } from './auth.controller.js';
+
 import { AuthService } from './auth.service.js';
 
 import { PasswordService } from './services/password.service.js';
+
+import { TokenService } from './services/token.service.js';
 
 @Module({
   imports: [
@@ -24,12 +37,36 @@ import { PasswordService } from './services/password.service.js';
         limit: 5,
       },
     ]),
+
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+
+      inject: [jwtConfig.KEY],
+
+      useFactory: (config: ConfigType<typeof jwtConfig>) => ({
+        secret: config.accessSecret,
+
+        signOptions: {
+          algorithm: 'HS256',
+          expiresIn: config.accessExpiresIn,
+          issuer: config.issuer,
+          audience: config.audience,
+        },
+
+        verifyOptions: {
+          algorithms: ['HS256'],
+          issuer: config.issuer,
+          audience: config.audience,
+          ignoreExpiration: false,
+        },
+      }),
+    }),
   ],
 
   controllers: [AuthController],
 
-  providers: [AuthService, PasswordService],
+  providers: [AuthService, PasswordService, TokenService],
 
-  exports: [AuthService, PasswordService],
+  exports: [AuthService, PasswordService, TokenService],
 })
 export class AuthModule {}

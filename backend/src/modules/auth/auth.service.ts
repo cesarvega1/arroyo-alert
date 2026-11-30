@@ -19,9 +19,11 @@ import { Role } from '../roles/entities/role.entity.js';
 import { RoleName } from '../roles/enums/role-name.enum.js';
 
 import { PasswordService } from './services/password.service.js';
+import { TokenService } from './services/token.service.js';
 
 import { registerSchema } from './dto/register.dto.js';
 import { loginSchema } from './dto/login.dto.js';
+import type { LoginResponseDto } from './dto/login-response.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -32,6 +34,8 @@ export class AuthService {
 
     @InjectRepository(Role)
     private readonly roleRepository: Repository<Role>,
+
+    private readonly tokenService: TokenService,
   ) {}
 
   async register(input: unknown): Promise<UserResponseDto> {
@@ -74,7 +78,7 @@ export class AuthService {
     });
   }
 
-  async login(input: unknown): Promise<UserResponseDto> {
+  async login(input: unknown): Promise<LoginResponseDto> {
     const result = loginSchema.safeParse(input);
 
     if (!result.success) {
@@ -105,6 +109,13 @@ export class AuthService {
       throw new UnauthorizedException('Invalid credentials');
     }
 
-    return toUserResponse(user);
+    const accessToken = await this.tokenService.generateAccessToken(user.id);
+
+    return {
+      accessToken,
+      tokenType: 'Bearer',
+      expiresIn: this.tokenService.getAccessTokenExpiration(),
+      user: toUserResponse(user),
+    };
   }
 }

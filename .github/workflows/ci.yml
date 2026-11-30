@@ -96,6 +96,9 @@ jobs:
       DB_USER: arroyo_test
       DB_PASSWORD: ci_test_password
       DB_NAME: arroyo_alert_test
+      JWT_ACCESS_EXPIRES_IN: 900
+      JWT_ISSUER: arroyo-alert-api
+      JWT_AUDIENCE: arroyo-alert-client
 
     steps:
       - name: Checkout repository
@@ -112,6 +115,12 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Generate JWT testing secret
+        run: |
+          echo "JWT_ACCESS_SECRET=$(openssl rand -hex 64)" >> "$GITHUB_ENV"
+
+
 
       - name: Check formatting
         run: npx prettier --check "src/**/*.ts" "test/**/*.ts"

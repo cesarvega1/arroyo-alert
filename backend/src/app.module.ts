@@ -15,13 +15,14 @@ import { DatabaseModule } from './database/database.module.js';
 
 import appConfig from './config/configuration/app.config.js';
 import databaseConfig from './config/configuration/database.config.js';
+import jwtConfig from './config/configuration/jwt.config.js';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
       validate,
-      load: [appConfig, databaseConfig],
+      load: [appConfig, databaseConfig, jwtConfig],
       skipProcessEnv: true,
       envFilePath: process.env.NODE_ENV === 'test' ? '.env.test' : '.env',
     }),

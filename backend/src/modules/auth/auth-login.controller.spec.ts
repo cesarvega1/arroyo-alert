@@ -33,6 +33,13 @@ describe('AuthController - Login', () => {
     updatedAt: new Date('2026-01-01T00:00:00Z'),
   };
 
+  const mockLoginResponse = {
+    accessToken: 'mock-jwt-access-token',
+    tokenType: 'Bearer' as const,
+    expiresIn: 900,
+    user: mockUser,
+  };
+
   const mockAuthService = {
     login: vi.fn(),
   };
@@ -46,7 +53,7 @@ describe('AuthController - Login', () => {
 
     mockThrottlerGuard.canActivate.mockReturnValue(true);
 
-    mockAuthService.login.mockResolvedValue(mockUser);
+    mockAuthService.login.mockResolvedValue(mockLoginResponse);
 
     module = await Test.createTestingModule({
       controllers: [AuthController],
@@ -83,10 +90,13 @@ describe('AuthController - Login', () => {
     expect(mockAuthService.login).toHaveBeenCalledTimes(1);
   });
 
-  it('should return the authenticated user', async () => {
+  it('should return the login response with an access token', async () => {
     const result = await controller.login(loginInput);
 
-    expect(result).toEqual(mockUser);
+    expect(result).toEqual(mockLoginResponse);
+    expect(result.accessToken).toBe('mock-jwt-access-token');
+    expect(result.tokenType).toBe('Bearer');
+    expect(result.expiresIn).toBe(900);
   });
 
   it('should not expose sensitive authentication fields', async () => {
@@ -95,8 +105,9 @@ describe('AuthController - Login', () => {
     expect(result).not.toHaveProperty('password');
     expect(result).not.toHaveProperty('passwordHash');
     expect(result).not.toHaveProperty('refreshTokens');
-    expect(result).not.toHaveProperty('accessToken');
     expect(result).not.toHaveProperty('refreshToken');
+    expect(result.user).not.toHaveProperty('password');
+    expect(result.user).not.toHaveProperty('passwordHash');
   });
 
   it('should propagate invalid login data errors', async () => {
