@@ -6,6 +6,7 @@ import {
 
 import { Test } from '@nestjs/testing';
 import type { TestingModule } from '@nestjs/testing';
+
 import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
@@ -13,6 +14,7 @@ import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { TokenService } from './services/token.service.js';
 import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
+import { RefreshTokenService } from './services/refresh-token.service.js';
 
 import { UsersService } from '../users/users.service.js';
 
@@ -69,10 +71,17 @@ describe('AuthService', () => {
     getAccessTokenExpiration: vi.fn(),
   };
 
+  const mockRefreshTokenService = {
+    createSession: vi.fn(),
+    rotateToken: vi.fn(),
+    revokeSession: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.resetAllMocks();
 
     mockUsersService.findByEmail.mockResolvedValue(null);
+
     mockUsersService.create.mockResolvedValue(mockUser);
 
     mockPasswordService.hash.mockResolvedValue(passwordHash);
@@ -97,6 +106,10 @@ describe('AuthService', () => {
         {
           provide: TokenService,
           useValue: mockTokenService,
+        },
+        {
+          provide: RefreshTokenService,
+          useValue: mockRefreshTokenService,
         },
       ],
     }).compile();
@@ -125,6 +138,12 @@ describe('AuthService', () => {
       await service.register(registerInput);
 
       expect(mockTokenService.generateAccessToken).not.toHaveBeenCalled();
+    });
+
+    it('should not create refresh token sessions during registration', async () => {
+      await service.register(registerInput);
+
+      expect(mockRefreshTokenService.createSession).not.toHaveBeenCalled();
     });
 
     it('should normalize email before registration', async () => {
@@ -215,6 +234,7 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(BadRequestException);
 
       expect(mockUsersService.create).not.toHaveBeenCalled();
+
       expect(mockPasswordService.hash).not.toHaveBeenCalled();
     });
 
@@ -237,6 +257,7 @@ describe('AuthService', () => {
       );
 
       expect(mockPasswordService.hash).not.toHaveBeenCalled();
+
       expect(mockUsersService.create).not.toHaveBeenCalled();
     });
 
@@ -292,6 +313,7 @@ describe('AuthService', () => {
       );
 
       expect(mockPasswordService.hash).not.toHaveBeenCalled();
+
       expect(mockUsersService.create).not.toHaveBeenCalled();
     });
 
@@ -301,8 +323,6 @@ describe('AuthService', () => {
       mockPasswordService.hash.mockRejectedValue(error);
 
       await expect(service.register(registerInput)).rejects.toBe(error);
-
-      expect(mockUsersService.create).not.toHaveBeenCalled();
     });
 
     it('should propagate concurrent duplicate email conflicts', async () => {

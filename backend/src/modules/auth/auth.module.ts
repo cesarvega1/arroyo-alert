@@ -24,6 +24,7 @@ import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 
 import { TokenService } from './services/token.service.js';
+import { RefreshTokenService } from './services/refresh-token.service.js';
 
 @Module({
   imports: [
@@ -65,8 +66,8 @@ import { TokenService } from './services/token.service.js';
 
   controllers: [AuthController],
 
-  providers: [AuthService, PasswordService, TokenService],
+  providers: [AuthService, PasswordService, TokenService, RefreshTokenService],
 
-  exports: [AuthService, PasswordService, TokenService],
+  exports: [AuthService, PasswordService, TokenService, RefreshTokenService],
 })
 export class AuthModule {}

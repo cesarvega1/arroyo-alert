@@ -37,7 +37,16 @@ export const envSchema = z
     JWT_ISSUER: z.string().trim().min(1),
 
     JWT_AUDIENCE: z.string().trim().min(1),
+
+    // Refresh token configuration
+    REFRESH_TOKEN_EXPIRES_IN: z.coerce
+      .number()
+      .int()
+      .min(86_400)
+      .max(604_800)
+      .default(604_800),
   })
+
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'test') {
       if (env.DB_HOST !== '127.0.0.1') {

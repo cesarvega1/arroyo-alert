@@ -17,6 +17,7 @@ describe('Environment validation', () => {
     JWT_ACCESS_EXPIRES_IN: '900',
     JWT_ISSUER: 'arroyo-alert-api',
     JWT_AUDIENCE: 'arroyo-alert-client',
+    REFRESH_TOKEN_EXPIRES_IN: '604800',
   };
 
   const testConfig = {
@@ -34,6 +35,7 @@ describe('Environment validation', () => {
         PORT: 3000,
         DB_PORT: 5434,
         JWT_ACCESS_EXPIRES_IN: 900,
+        REFRESH_TOKEN_EXPIRES_IN: 604800,
       });
     });
 

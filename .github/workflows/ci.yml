@@ -77,6 +77,7 @@ jobs:
           POSTGRES_DB: arroyo_alert_test
           POSTGRES_USER: arroyo_test
           POSTGRES_PASSWORD: ci_test_password
+          REFRESH_TOKEN_EXPIRES_IN: 604800
 
         ports:
           - 5435:5432
