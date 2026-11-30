@@ -120,8 +120,6 @@ jobs:
         run: |
           echo "JWT_ACCESS_SECRET=$(openssl rand -hex 64)" >> "$GITHUB_ENV"
 
-
-
       - name: Check formatting
         run: npx prettier --check "src/**/*.ts" "test/**/*.ts"
 

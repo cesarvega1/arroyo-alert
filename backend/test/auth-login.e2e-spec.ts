@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 
 import type { INestApplication } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 
 import { DataSource } from 'typeorm';
@@ -13,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 
 import { setupApp } from '../src/config/configuration/setup-app.js';
+import jwtConfig from '../src/config/configuration/jwt.config.js';
 
 import { User } from '../src/modules/users/entities/user.entity.js';
 
@@ -29,6 +31,7 @@ describe('Auth Login (e2e)', () => {
   let usersService: UsersService;
   let passwordService: PasswordService;
   let tokenService: TokenService;
+  let jwtConfiguration: ConfigType<typeof jwtConfig>;
 
   let safeDatabase = false;
 
@@ -82,6 +85,8 @@ describe('Auth Login (e2e)', () => {
     passwordService = app.get(PasswordService);
 
     tokenService = app.get(TokenService);
+
+    jwtConfiguration = app.get<ConfigType<typeof jwtConfig>>(jwtConfig.KEY);
   });
 
   afterEach(async () => {
@@ -149,7 +154,7 @@ describe('Auth Login (e2e)', () => {
     expect(response.body).toEqual({
       accessToken: expect.any(String),
       tokenType: 'Bearer',
-      expiresIn: 900,
+      expiresIn: jwtConfiguration.accessExpiresIn,
       user: {
         id: expect.any(String),
         roleId: expect.any(String),
@@ -167,10 +172,10 @@ describe('Auth Login (e2e)', () => {
 
     expect(payload.sub).toBe(response.body.user.id);
     expect(payload.tokenType).toBe('access');
-    expect(payload.exp - payload.iat).toBe(900);
+    expect(payload.exp - payload.iat).toBe(jwtConfiguration.accessExpiresIn);
     expect(payload.jti).toMatch(/^[0-9a-f-]{36}$/i);
-    expect(payload.iss).toBe('arroyo-alert-api');
-    expect(payload.aud).toBe('arroyo-alert-client');
+    expect(payload.iss).toBe(jwtConfiguration.issuer);
+    expect(payload.aud).toBe(jwtConfiguration.audience);
   });
 
   it('should normalize email addresses during login', async () => {
