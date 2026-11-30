@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { Server } from 'node:http';
 
 import type { INestApplication } from '@nestjs/common';
+import type { ConfigType } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 
 import { DataSource } from 'typeorm';
@@ -13,6 +14,7 @@ import request from 'supertest';
 import { AppModule } from '../src/app.module.js';
 
 import { setupApp } from '../src/config/configuration/setup-app.js';
+import jwtConfig from '../src/config/configuration/jwt.config.js';
 
 import { User } from '../src/modules/users/entities/user.entity.js';
 
@@ -20,6 +22,7 @@ import { UsersService } from '../src/modules/users/users.service.js';
 
 import { PasswordService } from '../src/modules/auth/services/password.service.js';
 
+import { TokenService } from '../src/modules/auth/services/token.service.js';
 import { seedSecurity } from '../src/database/seeds/security.seed.js';
 
 describe('Auth Login (e2e)', () => {
@@ -27,6 +30,8 @@ describe('Auth Login (e2e)', () => {
   let dataSource: DataSource;
   let usersService: UsersService;
   let passwordService: PasswordService;
+  let tokenService: TokenService;
+  let jwtConfiguration: ConfigType<typeof jwtConfig>;
 
   let safeDatabase = false;
 
@@ -78,6 +83,10 @@ describe('Auth Login (e2e)', () => {
     usersService = app.get(UsersService);
 
     passwordService = app.get(PasswordService);
+
+    tokenService = app.get(TokenService);
+
+    jwtConfiguration = app.get<ConfigType<typeof jwtConfig>>(jwtConfig.KEY);
   });
 
   afterEach(async () => {
@@ -143,14 +152,30 @@ describe('Auth Login (e2e)', () => {
       .expect(200);
 
     expect(response.body).toEqual({
-      id: expect.any(String),
-      roleId: expect.any(String),
-      fullName: 'Integration Test Citizen',
-      email: credentials.email,
-      isActive: true,
-      createdAt: expect.any(String),
-      updatedAt: expect.any(String),
+      accessToken: expect.any(String),
+      tokenType: 'Bearer',
+      expiresIn: jwtConfiguration.accessExpiresIn,
+      user: {
+        id: expect.any(String),
+        roleId: expect.any(String),
+        fullName: 'Integration Test Citizen',
+        email: credentials.email,
+        isActive: true,
+        createdAt: expect.any(String),
+        updatedAt: expect.any(String),
+      },
     });
+
+    const payload = await tokenService.verifyAccessToken(
+      response.body.accessToken,
+    );
+
+    expect(payload.sub).toBe(response.body.user.id);
+    expect(payload.tokenType).toBe('access');
+    expect(payload.exp - payload.iat).toBe(jwtConfiguration.accessExpiresIn);
+    expect(payload.jti).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(payload.iss).toBe(jwtConfiguration.issuer);
+    expect(payload.aud).toBe(jwtConfiguration.audience);
   });
 
   it('should normalize email addresses during login', async () => {
@@ -164,7 +189,7 @@ describe('Auth Login (e2e)', () => {
       })
       .expect(200);
 
-    expect(response.body).toHaveProperty('email', credentials.email);
+    expect(response.body.user).toHaveProperty('email', credentials.email);
   });
 
   it('should reject incorrect passwords', async () => {
@@ -265,9 +290,13 @@ describe('Auth Login (e2e)', () => {
 
     expect(response.body).not.toHaveProperty('refreshTokens');
 
-    expect(response.body).not.toHaveProperty('accessToken');
-
     expect(response.body).not.toHaveProperty('refreshToken');
+
+    expect(response.body.user).not.toHaveProperty('password');
+
+    expect(response.body.user).not.toHaveProperty('passwordHash');
+
+    expect(response.body.user).not.toHaveProperty('refreshTokens');
   });
 
   it('should reject invalid email addresses', async () => {
@@ -415,5 +444,73 @@ describe('Auth Login (e2e)', () => {
     }
 
     await request(getServer()).post(loginEndpoint).send({}).expect(429);
+  });
+
+  it('should generate different access tokens in consecutive logins', async () => {
+    const credentials = await registerCitizen();
+
+    const firstResponse = await request(getServer())
+      .post(loginEndpoint)
+      .send(credentials)
+      .expect(200);
+
+    const secondResponse = await request(getServer())
+      .post(loginEndpoint)
+      .send(credentials)
+      .expect(200);
+
+    expect(secondResponse.body.accessToken).not.toBe(
+      firstResponse.body.accessToken,
+    );
+
+    const firstPayload = await tokenService.verifyAccessToken(
+      firstResponse.body.accessToken,
+    );
+
+    const secondPayload = await tokenService.verifyAccessToken(
+      secondResponse.body.accessToken,
+    );
+
+    expect(secondPayload.jti).not.toBe(firstPayload.jti);
+  });
+
+  it('should set Cache-Control no-store on successful login', async () => {
+    const credentials = await registerCitizen();
+
+    const response = await request(getServer())
+      .post(loginEndpoint)
+      .send(credentials)
+      .expect(200);
+
+    expect(response.headers['cache-control']).toBe('no-store');
+  });
+
+  it('should not return an access token for incorrect credentials', async () => {
+    const credentials = await registerCitizen();
+
+    const response = await request(getServer())
+      .post(loginEndpoint)
+      .send({
+        ...credentials,
+        password: 'IncorrectPassword2026',
+      })
+      .expect(401);
+
+    expect(response.body).not.toHaveProperty('accessToken');
+  });
+
+  it('should not return an access token for inactive users', async () => {
+    const credentials = await registerCitizen();
+
+    await dataSource
+      .getRepository(User)
+      .update({ email: credentials.email }, { isActive: false });
+
+    const response = await request(getServer())
+      .post(loginEndpoint)
+      .send(credentials)
+      .expect(401);
+
+    expect(response.body).not.toHaveProperty('accessToken');
   });
 });

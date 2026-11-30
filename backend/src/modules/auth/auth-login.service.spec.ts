@@ -7,6 +7,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 
+import { TokenService } from './services/token.service.js';
 import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 
@@ -50,6 +51,13 @@ describe('AuthService - Login', () => {
     findOneBy: vi.fn(),
   };
 
+  const mockAccessToken = 'mock-jwt-access-token';
+
+  const mockTokenService = {
+    generateAccessToken: vi.fn(),
+    getAccessTokenExpiration: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.resetAllMocks();
 
@@ -58,6 +66,10 @@ describe('AuthService - Login', () => {
     mockPasswordService.verify.mockResolvedValue(true);
 
     mockPasswordService.verifyDummy.mockResolvedValue(undefined);
+
+    mockTokenService.generateAccessToken.mockResolvedValue(mockAccessToken);
+
+    mockTokenService.getAccessTokenExpiration.mockReturnValue(900);
 
     module = await Test.createTestingModule({
       providers: [
@@ -73,6 +85,10 @@ describe('AuthService - Login', () => {
         {
           provide: getRepositoryToken(Role),
           useValue: mockRoleRepository,
+        },
+        {
+          provide: TokenService,
+          useValue: mockTokenService,
         },
       ],
     }).compile();
@@ -95,13 +111,19 @@ describe('AuthService - Login', () => {
     const result = await service.login(loginInput);
 
     expect(result).toEqual({
-      id: mockUser.id,
-      roleId: mockUser.roleId,
-      fullName: mockUser.fullName,
-      email: mockUser.email,
-      isActive: true,
-      createdAt: mockUser.createdAt,
-      updatedAt: mockUser.updatedAt,
+      accessToken: mockAccessToken,
+      tokenType: 'Bearer',
+      expiresIn: 900,
+
+      user: {
+        id: mockUser.id,
+        roleId: mockUser.roleId,
+        fullName: mockUser.fullName,
+        email: mockUser.email,
+        isActive: true,
+        createdAt: mockUser.createdAt,
+        updatedAt: mockUser.updatedAt,
+      },
     });
   });
 
@@ -269,11 +291,16 @@ describe('AuthService - Login', () => {
   it('should not expose sensitive authentication fields', async () => {
     const result = await service.login(loginInput);
 
+    expect(result.user).not.toHaveProperty('password');
+    expect(result.user).not.toHaveProperty('passwordHash');
+    expect(result.user).not.toHaveProperty('refreshTokens');
+    expect(result.user).not.toHaveProperty('accessToken');
+    expect(result.user).not.toHaveProperty('refreshToken');
+
     expect(result).not.toHaveProperty('password');
     expect(result).not.toHaveProperty('passwordHash');
-    expect(result).not.toHaveProperty('refreshTokens');
-    expect(result).not.toHaveProperty('accessToken');
     expect(result).not.toHaveProperty('refreshToken');
+    expect(result).not.toHaveProperty('refreshTokens');
   });
 
   it('should reject invalid email addresses', async () => {
@@ -350,5 +377,45 @@ describe('AuthService - Login', () => {
     mockPasswordService.verifyDummy.mockRejectedValue(error);
 
     await expect(service.login(loginInput)).rejects.toBe(error);
+  });
+
+  it('should generate an access token for the authenticated user', async () => {
+    await service.login(loginInput);
+
+    expect(mockTokenService.generateAccessToken).toHaveBeenCalledWith(
+      mockUser.id,
+    );
+
+    expect(mockTokenService.generateAccessToken).toHaveBeenCalledTimes(1);
+  });
+
+  it('should return the configured access-token expiration', async () => {
+    await service.login(loginInput);
+
+    expect(mockTokenService.getAccessTokenExpiration).toHaveBeenCalledTimes(1);
+  });
+
+  it('should not generate tokens when credentials are invalid', async () => {
+    mockPasswordService.verify.mockResolvedValue(false);
+
+    await expect(service.login(loginInput)).rejects.toThrow(
+      'Invalid credentials',
+    );
+
+    expect(mockTokenService.generateAccessToken).not.toHaveBeenCalled();
+  });
+
+  it('should not generate tokens for inactive users', async () => {
+    const inactiveUser = Object.assign(new User(), mockUser, {
+      isActive: false,
+    });
+
+    mockUsersService.findByEmailWithCredentials.mockResolvedValue(inactiveUser);
+
+    await expect(service.login(loginInput)).rejects.toThrow(
+      'Invalid credentials',
+    );
+
+    expect(mockTokenService.generateAccessToken).not.toHaveBeenCalled();
   });
 });

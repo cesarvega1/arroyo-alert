@@ -31,7 +31,13 @@ Create the local environment files using the provided templates:
 
 Configure the database credentials according to the infrastructure configuration.
 
-Never commit real environment files or credentials.
+Generate a JWT access secret with 64 random bytes encoded as hexadecimal:
+
+```bash
+openssl rand -hex 64
+```
+
+Set the generated value as `JWT_ACCESS_SECRET` in the local environment file. Never commit the real environment file or its secret value.
 
 ## Database Environments
 

@@ -10,6 +10,7 @@ import { getRepositoryToken } from '@nestjs/typeorm';
 
 import { describe, beforeEach, afterEach, it, expect, vi } from 'vitest';
 
+import { TokenService } from './services/token.service.js';
 import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 
@@ -63,6 +64,11 @@ describe('AuthService', () => {
     findOneBy: vi.fn(),
   };
 
+  const mockTokenService = {
+    generateAccessToken: vi.fn(),
+    getAccessTokenExpiration: vi.fn(),
+  };
+
   beforeEach(async () => {
     vi.resetAllMocks();
 
@@ -88,6 +94,10 @@ describe('AuthService', () => {
           provide: getRepositoryToken(Role),
           useValue: mockRoleRepository,
         },
+        {
+          provide: TokenService,
+          useValue: mockTokenService,
+        },
       ],
     }).compile();
 
@@ -109,6 +119,12 @@ describe('AuthService', () => {
       expect(result).toEqual(mockUser);
 
       expect(mockUsersService.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not generate access tokens during registration', async () => {
+      await service.register(registerInput);
+
+      expect(mockTokenService.generateAccessToken).not.toHaveBeenCalled();
     });
 
     it('should normalize email before registration', async () => {
