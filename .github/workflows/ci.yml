@@ -70,22 +70,22 @@ jobs:
         working-directory: backend
 
     services:
-  postgres:
-    image: postgis/postgis:16-3.7
+      postgres:
+        image: postgis/postgis:16-3.7
 
-    env:
-      POSTGRES_DB: arroyo_alert_test
-      POSTGRES_USER: arroyo_test
-      POSTGRES_PASSWORD: ci_test_password
+        env:
+          POSTGRES_DB: arroyo_alert_test
+          POSTGRES_USER: arroyo_test
+          POSTGRES_PASSWORD: ci_test_password
 
-    ports:
-      - 5435:5432
+        ports:
+          - 5435:5432
 
-    options: >-
-      --health-cmd="pg_isready -U arroyo_test -d arroyo_alert_test"
-      --health-interval=10s
-      --health-timeout=5s
-      --health-retries=5
+        options: >-
+          --health-cmd="pg_isready -U arroyo_test -d arroyo_alert_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
 
     env:
       NODE_ENV: test
