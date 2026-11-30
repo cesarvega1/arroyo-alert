@@ -29,7 +29,7 @@ describe('Security Database (integration)', () => {
 
   beforeAll(async () => {
     if (process.env.NODE_ENV !== 'test') {
-      throw new Error('Tests must run in the testing environment');
+      throw new Error('Unsafe testing environment');
     }
 
     const moduleFixture = await Test.createTestingModule({
@@ -57,6 +57,7 @@ describe('Security Database (integration)', () => {
 
       throw new Error('Unsafe testing database connection');
     }
+
     it('should persist refresh token family identifiers', async () => {
       const role = await createRole();
       const user = await createUser(role.id);
