@@ -637,3 +637,144 @@ Requirements:
 | Lint warnings | 0 |
 | Lint errors | 0 |
 | Production build | Passed |
+
+
+## Swagger and OpenAPI Documentation (AA-019)
+
+The Arroyo Alert API provides interactive REST API
+documentation using Swagger and OpenAPI.
+
+### Technology
+
+- @nestjs/swagger 12.1.3
+- OpenAPI 3
+- Swagger UI
+- NestJS 12
+- Zod validation
+
+### Documentation Endpoints
+
+| Endpoint | Description |
+|----------|-------------|
+| GET /api/v1/docs | Interactive Swagger UI |
+| GET /api/v1/docs-json | OpenAPI JSON specification |
+
+### Environment Availability
+
+| Environment | Swagger |
+|-------------|---------|
+| Development | Enabled |
+| Testing | Enabled |
+| Production | Disabled |
+
+### Documented API Endpoints
+
+| Method | Endpoint | Security |
+|--------|----------|----------|
+| GET | /api/v1 | Public |
+| GET | /api/v1/health | Public |
+| POST | /api/v1/auth/register | Public |
+| POST | /api/v1/auth/login | CSRF header |
+| POST | /api/v1/auth/refresh | HttpOnly cookie and CSRF |
+| POST | /api/v1/auth/logout | CSRF and optional cookie |
+| GET | /api/v1/auth/me | Bearer JWT and permission |
+
+### Documentation Architecture
+
+Swagger configuration is isolated from the application
+bootstrap logic.
+
+- setup-swagger.ts
+- setup-swagger.spec.ts
+- Module-specific documentation classes
+- Shared HTTP error documentation
+- OpenAPI end-to-end tests
+
+Documentation classes implement existing DTO contracts
+without replacing Zod runtime validation.
+
+Registration and login schemas explicitly reject
+additional properties in their OpenAPI definitions.
+
+### Authentication
+
+Swagger documents two security schemes:
+
+- access-token: JWT Bearer authentication.
+- refresh-cookie: HttpOnly refresh token session.
+
+Login, refresh, and logout require the following header:
+
+    x-csrf-protection: 1
+
+The browser manages the HttpOnly session cookie.
+Refresh tokens must not be entered manually in Swagger UI.
+
+### Security Considerations
+
+- Swagger is disabled in production.
+- Authorization persistence is disabled.
+- Raw documentation is restricted to JSON.
+- JWT signing secrets are not documented.
+- Database credentials are not documented.
+- Password hashes are not exposed.
+- Refresh token hashes are not exposed.
+- Refresh tokens are not included in JSON responses.
+- Documentation does not replace runtime security guards.
+- Zod and OpenAPI constraints must remain synchronized.
+- Production-mode documentation tests use an isolated
+  testing database and simulated production configuration.
+
+### Manual Validation
+
+1. Register a test citizen.
+2. Authenticate using the login endpoint.
+3. Copy the returned access token.
+4. Authorize Swagger using the access-token scheme.
+5. Retrieve the authenticated user profile.
+6. Refresh the session using the CSRF header.
+7. Logout using the CSRF header.
+8. Verify that subsequent refresh requests return HTTP 401.
+
+Previously issued access tokens may remain valid until
+expiration after logout.
+
+### Dependency Security
+
+Removed the unused @nestjs/mau development dependency
+and its associated deployment script.
+
+The latest dependency audit reported:
+
+- Production vulnerabilities: 0
+- Critical vulnerabilities: 0
+- High vulnerabilities: 0
+- Moderate vulnerabilities: 0
+- Low development vulnerabilities: 2
+
+Remaining development findings are related to minimatch
+and @nestjs/cli and will be reviewed during AA-020.
+
+### Testing Results
+
+| Metric | Result |
+|--------|--------|
+| New unit tests | 23 |
+| New E2E tests | 63 |
+| Total unit tests | 547 passed |
+| Total E2E tests | 286 passed |
+| Total automated tests | 833 passed |
+| Total test files | 42 |
+| Unit statement coverage | 77.95% |
+| Unit branch coverage | 68.48% |
+| Unit function coverage | 65.45% |
+| Unit line coverage | 79.38% |
+| E2E statement coverage | 94.48% |
+| E2E branch coverage | 76.60% |
+| E2E function coverage | 99.17% |
+| E2E line coverage | 94.32% |
+| Swagger unit coverage | 100% |
+| Swagger E2E line coverage | 92.30% |
+| Lint warnings | 0 |
+| Lint errors | 0 |
+| Production build | Passed |
