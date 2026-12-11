@@ -617,6 +617,181 @@ describe('Auth Refresh and Logout (e2e)', () => {
     await refreshRequest(invalidToken).expect(429);
   });
 
+  describe('Advanced session security', () => {
+    it('should assign independent token families to separate logins', async () => {
+      const credentials = await registerCitizen();
+
+      const firstSession = await loginCitizen(credentials);
+      const secondSession = await loginCitizen(credentials);
+
+      const firstToken = await findStoredToken(firstSession.rawToken);
+
+      const secondToken = await findStoredToken(secondSession.rawToken);
+
+      expect(firstToken.userId).toBe(secondToken.userId);
+
+      expect(firstToken.familyId).not.toBe(secondToken.familyId);
+
+      expect(firstToken.revokedAt).toBeNull();
+      expect(secondToken.revokedAt).toBeNull();
+
+      expect(firstSession.rawToken).not.toBe(secondSession.rawToken);
+    });
+
+    it('should isolate replay detection from unrelated sessions', async () => {
+      const credentials = await registerCitizen();
+
+      const firstSession = await loginCitizen(credentials);
+      const secondSession = await loginCitizen(credentials);
+
+      const rotation = await refreshRequest(firstSession.rawToken).expect(200);
+
+      const replacementToken = getRawToken(getRefreshCookie(rotation));
+
+      await refreshRequest(firstSession.rawToken).expect(401);
+
+      await refreshRequest(replacementToken).expect(401);
+
+      const secondToken = await findStoredToken(secondSession.rawToken);
+
+      expect(secondToken.revokedAt).toBeNull();
+
+      await refreshRequest(secondSession.rawToken).expect(200);
+    });
+
+    it('should allow independent sessions to rotate concurrently', async () => {
+      const credentials = await registerCitizen();
+
+      const firstSession = await loginCitizen(credentials);
+      const secondSession = await loginCitizen(credentials);
+
+      const responses = await Promise.all([
+        refreshRequest(firstSession.rawToken),
+        refreshRequest(secondSession.rawToken),
+      ]);
+
+      expect(responses.map((response) => response.status)).toEqual([200, 200]);
+
+      const firstReplacement = await findStoredToken(
+        getRawToken(getRefreshCookie(responses[0])),
+      );
+
+      const secondReplacement = await findStoredToken(
+        getRawToken(getRefreshCookie(responses[1])),
+      );
+
+      expect(firstReplacement.familyId).not.toBe(secondReplacement.familyId);
+
+      expect(firstReplacement.revokedAt).toBeNull();
+      expect(secondReplacement.revokedAt).toBeNull();
+    });
+
+    it('should revoke every active descendant when the oldest token is replayed', async () => {
+      const session = await createSession();
+
+      let currentToken = session.rawToken;
+
+      for (let rotation = 0; rotation < 3; rotation++) {
+        const response = await refreshRequest(currentToken).expect(200);
+
+        currentToken = getRawToken(getRefreshCookie(response));
+      }
+
+      await refreshRequest(session.rawToken).expect(401);
+
+      const original = await findStoredToken(session.rawToken);
+
+      const activeTokens = await dataSource
+        .getRepository(RefreshToken)
+        .countBy({
+          familyId: original.familyId,
+          revokedAt: IsNull(),
+        });
+
+      expect(activeTokens).toBe(0);
+
+      await refreshRequest(currentToken).expect(401);
+    });
+
+    it('should preserve sessions belonging to unrelated users', async () => {
+      const firstSession = await createSession();
+      const secondSession = await createSession();
+
+      const firstToken = await findStoredToken(firstSession.rawToken);
+
+      const secondToken = await findStoredToken(secondSession.rawToken);
+
+      expect(firstToken.userId).not.toBe(secondToken.userId);
+
+      await logoutRequest(firstSession.rawToken).expect(204);
+
+      await refreshRequest(firstSession.rawToken).expect(401);
+
+      await refreshRequest(secondSession.rawToken).expect(200);
+    });
+
+    it('should preserve existing sessions after an unknown token is submitted', async () => {
+      const session = await createSession();
+
+      const unknownToken = randomBytes(64).toString('hex');
+
+      await refreshRequest(unknownToken).expect(401);
+
+      const storedToken = await findStoredToken(session.rawToken);
+
+      expect(storedToken.revokedAt).toBeNull();
+
+      await refreshRequest(session.rawToken).expect(200);
+    });
+
+    it('should preserve access token validity immediately after logout', async () => {
+      const session = await createSession();
+
+      const body = session.response.body as {
+        accessToken: string;
+      };
+
+      await logoutRequest(session.rawToken).expect(204);
+
+      await request(getServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${body.accessToken}`)
+        .expect(200);
+
+      await refreshRequest(session.rawToken).expect(401);
+    });
+
+    it('should reject existing access tokens after account deactivation', async () => {
+      const session = await createSession();
+
+      const body = session.response.body as {
+        accessToken: string;
+      };
+
+      const storedToken = await findStoredToken(session.rawToken);
+
+      await dataSource.getRepository(User).update(
+        {
+          id: storedToken.userId,
+        },
+        {
+          isActive: false,
+        },
+      );
+
+      await request(getServer())
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${body.accessToken}`)
+        .expect(401);
+
+      await refreshRequest(session.rawToken).expect(401);
+
+      const revokedToken = await findStoredToken(session.rawToken);
+
+      expect(revokedToken.revokedAt).toBeInstanceOf(Date);
+    });
+  });
+
   it('should rate limit excessive logout requests', async () => {
     const invalidToken = randomBytes(64).toString('hex');
 

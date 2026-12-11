@@ -22,6 +22,8 @@ import {
   ApiBearerAuth,
   ApiHeader,
   ApiSecurity,
+  ApiExtraModels,
+  getSchemaPath,
 } from '@nestjs/swagger';
 
 import { CurrentUser } from './decorators/current-user.decorator.js';
@@ -69,6 +71,7 @@ import {
 } from './constants/auth-cookie.constant.js';
 
 @ApiTags('Authentication')
+@ApiExtraModels(HttpErrorDoc, ValidationErrorDoc)
 @Controller('auth')
 export class AuthController {
   constructor(
@@ -92,12 +95,22 @@ export class AuthController {
   })
   @ApiResponse({
     status: 400,
-    description: 'Invalid registration data.',
-    type: ValidationErrorDoc,
+    description: 'Invalid registration data or malformed JSON.',
+    schema: {
+      oneOf: [
+        {
+          $ref: getSchemaPath(ValidationErrorDoc),
+        },
+        {
+          $ref: getSchemaPath(HttpErrorDoc),
+        },
+      ],
+    },
   })
   @ApiResponse({
     status: 409,
     description: 'Email already registered.',
+    type: HttpErrorDoc,
   })
   @ApiResponse({
     status: 500,
@@ -152,8 +165,17 @@ export class AuthController {
   })
   @ApiResponse({
     status: 400,
-    description: 'Invalid login data.',
-    type: ValidationErrorDoc,
+    description: 'Invalid login data or malformed JSON.',
+    schema: {
+      oneOf: [
+        {
+          $ref: getSchemaPath(ValidationErrorDoc),
+        },
+        {
+          $ref: getSchemaPath(HttpErrorDoc),
+        },
+      ],
+    },
   })
   @ApiResponse({
     status: 401,
