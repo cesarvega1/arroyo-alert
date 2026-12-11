@@ -778,3 +778,197 @@ and @nestjs/cli and will be reviewed during AA-020.
 | Lint warnings | 0 |
 | Lint errors | 0 |
 | Production build | Passed |
+
+
+## Security Testing and Sprint Validation (AA-020)
+
+AA-020 completes the Authentication and Security sprint
+by strengthening automated security testing, validating
+dependency integrity, and verifying the behavior of
+authentication, authorization, and session management.
+
+### Dependency Security
+
+Resolved the remaining low-severity dependency findings
+associated with minimatch and @nestjs/cli.
+
+The project uses a scoped npm override:
+
+    "overrides": {
+      "@nestjs/cli": {
+        "minimatch": "11.0.12"
+      }
+    }
+
+This correction preserves NestJS CLI 12.0.15 without
+introducing unnecessary dependency downgrades.
+
+Latest dependency audit:
+
+- Critical vulnerabilities: 0
+- High vulnerabilities: 0
+- Moderate vulnerabilities: 0
+- Low vulnerabilities: 0
+- Production vulnerabilities: 0
+
+The override should be removed when NestJS CLI officially
+adopts a corrected and compatible minimatch version.
+
+### Authentication Security
+
+Additional HTTP integration tests validate:
+
+- Authorization header enforcement.
+- Rejection of tokens supplied through query parameters.
+- Rejection of unsupported token transport mechanisms.
+- Rejection of unsigned JWTs.
+- Rejection of unsupported signing algorithms.
+- Rejection of invalid signing secrets.
+- Rejection of future-issued tokens.
+- Rejection of excessive token lifetimes.
+- Rejection of tokens that are not yet active.
+- Generic authentication error responses.
+- Authentication failure isolation.
+
+### Session Security
+
+Extended refresh token and logout testing includes:
+
+- Independent session families.
+- Concurrent rotation of independent sessions.
+- Refresh token replay detection.
+- Session family revocation.
+- Isolation between unrelated users.
+- Isolation between sessions of the same user.
+- Account deactivation.
+- Access token behavior after logout.
+- Transaction failure handling.
+- Replacement token persistence.
+- Pessimistic user locking.
+
+### Authorization Security
+
+Committed database changes are tested without replacing
+the authorization service with mocks.
+
+The tests validate:
+
+- Immediate permission revocation on subsequent requests.
+- Permission restoration without issuing new access tokens.
+- Permission enforcement across users sharing a role.
+- Isolation between unrelated roles.
+- Multi-permission requirements.
+- Combined role and permission requirements.
+- Permission enforcement on the authenticated profile endpoint.
+
+E2E test files execute sequentially to prevent concurrent
+mutations of shared security data.
+
+Revoked test permissions are restored using finally blocks.
+
+### Swagger Hardening
+
+Improved the OpenAPI documentation by:
+
+- Documenting both HTTP 400 response formats.
+- Using oneOf for structured and conventional errors.
+- Documenting the HTTP 409 conflict response schema.
+- Validating write-only password properties.
+- Verifying effective JWT and database configuration secrets.
+- Preventing sensitive values from appearing in test assertions.
+- Verifying that internal session properties are not exposed.
+
+### Automated Testing
+
+| Testing category | New tests |
+|------------------|-----------|
+| Authentication security E2E | 20 |
+| Session security E2E | 8 |
+| Committed permission changes E2E | 6 |
+| Swagger hardening E2E | 10 |
+| Refresh token transaction unit tests | 31 |
+| AuthController session unit tests | 40 |
+| AuthService security unit tests | 18 |
+| Total new tests | 133 |
+
+### Final Testing Results
+
+| Metric | Result |
+|--------|--------|
+| Unit test files | 33 |
+| E2E test files | 13 |
+| Total test files | 46 |
+| Unit tests | 636 passed |
+| E2E tests | 330 passed |
+| Total automated tests | 966 passed |
+| Failed tests | 0 |
+
+### Code Coverage
+
+| Metric | Unit | E2E |
+|--------|------|-----|
+| Statements | 93.58% | 94.48% |
+| Branches | 91.51% | 76.60% |
+| Functions | 77.27% | 99.17% |
+| Lines | 95.46% | 94.32% |
+
+### Critical Component Unit Coverage
+
+| Component | Statements | Branches | Functions | Lines |
+|-----------|------------|----------|-----------|-------|
+| AuthController | 100% | 100% | 100% | 100% |
+| AuthService | 91.30% | 88.88% | 85.71% | 91.30% |
+| RefreshTokenService | 100% | 100% | 100% | 100% |
+| TokenService | 92.30% | 100% | 80% | 92.30% |
+| PasswordService | 100% | 100% | 100% | 100% |
+| AuthorizationService | 100% | 100% | 100% | 100% |
+| AuthenticationGuard | 100% | 100% | 100% | 100% |
+| PermissionsGuard | 100% | 91.66% | 100% | 100% |
+| RolesGuard | 100% | 90% | 100% | 100% |
+| UsersService | 98.18% | 97.05% | 100% | 98.18% |
+
+### Quality Gate
+
+The following local validations were completed:
+
+- [x] Reproducible dependency installation
+- [x] Prettier formatting validation
+- [x] Oxlint validation
+- [x] Unit testing
+- [x] Test database migrations
+- [x] End-to-end testing
+- [x] Production build
+- [x] Full dependency security audit
+- [x] Production dependency security audit
+
+### Security Limitations and Future Improvements
+
+- Previously issued access tokens remain valid until
+  expiration after logout, provided the account remains
+  active and retains the required permissions.
+- Permission changes are enforced on subsequent requests,
+  not retroactively on requests already in progress.
+- Compensating session revocation may fail during
+  database outages.
+- Unit transaction mocks do not replace real database
+  transaction and concurrency testing.
+- Production requires HTTPS and appropriate CORS policies.
+- Distributed rate limiting and registration abuse
+  prevention remain future improvements.
+- Refresh token retention and cleanup policies must
+  be implemented before production deployment.
+- E2E coverage targets of 95% for lines and 80% for
+  branches remain improvement goals.
+- Concurrent E2E executions against the same testing
+  database must be avoided.
+- Zero reported dependency vulnerabilities does not
+  guarantee the absence of application vulnerabilities.
+
+### Sprint 01 Status
+
+Authentication and authorization foundations have been
+implemented and validated locally.
+
+Final sprint completion remains subject to successful
+remote CI validation, pull request integration, and
+release validation.

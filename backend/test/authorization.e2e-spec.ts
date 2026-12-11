@@ -618,4 +618,204 @@ describe('Roles and Permissions Authorization (e2e)', () => {
       ).expect(200);
     });
   });
+
+  // AA-020: Committed permission revocation and restoration.
+
+  describe('Committed permission changes', () => {
+    async function withRevokedPermission(
+      roleId: string,
+      permissionName: PermissionName,
+      callback: () => Promise<void>,
+    ): Promise<void> {
+      if (!safeDatabase || !dataSource.isInitialized) {
+        throw new Error('Unsafe testing database connection');
+      }
+
+      const permission = await dataSource
+        .getRepository(Permission)
+        .findOneByOrFail({
+          name: permissionName,
+        });
+
+      const repository = dataSource.getRepository(RolePermission);
+
+      const assignment = {
+        roleId,
+        permissionId: permission.id,
+      };
+
+      await repository.findOneByOrFail(assignment);
+
+      try {
+        const result = await repository.delete(assignment);
+
+        expect(result.affected).toBe(1);
+
+        await callback();
+      } finally {
+        await repository
+          .createQueryBuilder()
+          .insert()
+          .into(RolePermission)
+          .values(assignment)
+          .orIgnore()
+          .execute();
+      }
+    }
+
+    it('should enforce committed permission revocation without issuing a new access token', async () => {
+      const session = await createAuthenticatedUser(RoleName.ADMIN);
+
+      const endpoint = `${baseEndpoint}/manage-permissions`;
+
+      await authorizedRequest(endpoint, session.accessToken).expect(200);
+
+      await withRevokedPermission(
+        session.role.id,
+        PermissionName.PERMISSIONS_MANAGE,
+        async () => {
+          await authorizedRequest(endpoint, session.accessToken).expect(403);
+        },
+      );
+
+      await authorizedRequest(endpoint, session.accessToken).expect(200);
+    });
+
+    it('should apply permission revocation to every user sharing the affected role', async () => {
+      const firstSession = await createAuthenticatedUser(RoleName.ADMIN);
+
+      const secondSession = await createAuthenticatedUser(RoleName.ADMIN);
+
+      const endpoint = `${baseEndpoint}/manage-permissions`;
+
+      await authorizedRequest(endpoint, firstSession.accessToken).expect(200);
+
+      await authorizedRequest(endpoint, secondSession.accessToken).expect(200);
+
+      await withRevokedPermission(
+        firstSession.role.id,
+        PermissionName.PERMISSIONS_MANAGE,
+        async () => {
+          await authorizedRequest(endpoint, firstSession.accessToken).expect(
+            403,
+          );
+
+          await authorizedRequest(endpoint, secondSession.accessToken).expect(
+            403,
+          );
+        },
+      );
+
+      await authorizedRequest(endpoint, firstSession.accessToken).expect(200);
+
+      await authorizedRequest(endpoint, secondSession.accessToken).expect(200);
+    });
+
+    it('should preserve permissions belonging to unrelated roles', async () => {
+      const administrator = await createAuthenticatedUser(RoleName.ADMIN);
+
+      const moderator = await createAuthenticatedUser(RoleName.MODERATOR);
+
+      const endpoint = `${baseEndpoint}/create-report`;
+
+      await authorizedRequest(endpoint, administrator.accessToken).expect(200);
+
+      await authorizedRequest(endpoint, moderator.accessToken).expect(200);
+
+      await withRevokedPermission(
+        administrator.role.id,
+        PermissionName.REPORTS_CREATE,
+        async () => {
+          await authorizedRequest(endpoint, administrator.accessToken).expect(
+            403,
+          );
+
+          await authorizedRequest(endpoint, moderator.accessToken).expect(200);
+        },
+      );
+
+      await authorizedRequest(endpoint, administrator.accessToken).expect(200);
+    });
+
+    it('should require every permission on a multi-permission endpoint', async () => {
+      const session = await createAuthenticatedUser(RoleName.MODERATOR);
+
+      const endpoint = `${baseEndpoint}/moderate-report`;
+
+      await authorizedRequest(endpoint, session.accessToken).expect(200);
+
+      await withRevokedPermission(
+        session.role.id,
+        PermissionName.REPORTS_VERIFY,
+        async () => {
+          await authorizedRequest(endpoint, session.accessToken).expect(403);
+        },
+      );
+
+      await authorizedRequest(endpoint, session.accessToken).expect(200);
+
+      await withRevokedPermission(
+        session.role.id,
+        PermissionName.REPORTS_MODERATE,
+        async () => {
+          await authorizedRequest(endpoint, session.accessToken).expect(403);
+        },
+      );
+
+      await authorizedRequest(endpoint, session.accessToken).expect(200);
+    });
+
+    it('should deny combined access when the required permission is revoked', async () => {
+      const session = await createAuthenticatedUser(RoleName.MODERATOR);
+
+      await authorizedRequest(
+        `${baseEndpoint}/combined`,
+        session.accessToken,
+      ).expect(200);
+
+      await withRevokedPermission(
+        session.role.id,
+        PermissionName.REPORTS_VERIFY,
+        async () => {
+          await authorizedRequest(
+            `${baseEndpoint}/moderator`,
+            session.accessToken,
+          ).expect(200);
+
+          await authorizedRequest(
+            `${baseEndpoint}/combined`,
+            session.accessToken,
+          ).expect(403);
+        },
+      );
+
+      await authorizedRequest(
+        `${baseEndpoint}/combined`,
+        session.accessToken,
+      ).expect(200);
+    });
+
+    it('should enforce permission revocation on the real authenticated profile endpoint', async () => {
+      const session = await createAuthenticatedUser(RoleName.CITIZEN);
+
+      await authorizedRequest(profileEndpoint, session.accessToken).expect(200);
+
+      await withRevokedPermission(
+        session.role.id,
+        PermissionName.USERS_READ_OWN,
+        async () => {
+          await authorizedRequest(profileEndpoint, session.accessToken).expect(
+            403,
+          );
+
+          await authorizedRequest(
+            `${baseEndpoint}/create-report`,
+            session.accessToken,
+          ).expect(200);
+        },
+      );
+
+      await authorizedRequest(profileEndpoint, session.accessToken).expect(200);
+    });
+  });
 });

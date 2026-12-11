@@ -25,6 +25,11 @@ import appConfig from '../src/config/configuration/app.config.js';
 import { setupApp } from '../src/config/configuration/setup-app.js';
 
 import { setupSwagger } from '../src/config/configuration/setup-swagger.js';
+import { getSchemaPath } from '@nestjs/swagger';
+
+import jwtConfig from '../src/config/configuration/jwt.config.js';
+
+import databaseConfig from '../src/config/configuration/database.config.js';
 
 import {
   CSRF_HEADER,
@@ -498,31 +503,181 @@ describe('Swagger Documentation (e2e)', () => {
     it('should not expose JWT signing secrets', () => {
       const serialized = JSON.stringify(document);
 
-      expect(serialized).not.toContain('JWT_ACCESS_SECRET');
+      const configuration = app.get<ConfigType<typeof jwtConfig>>(
+        jwtConfig.KEY,
+      );
 
-      const secret = process.env.JWT_ACCESS_SECRET;
+      const secret = configuration.accessSecret;
 
-      if (secret) {
-        expect(serialized).not.toContain(secret);
-      }
+      expect(typeof secret).toBe('string');
+
+      expect(secret.length).toBeGreaterThan(0);
+
+      expect(serialized.includes('JWT_ACCESS_SECRET')).toBe(false);
+
+      expect(serialized.includes(secret)).toBe(false);
     });
 
     it('should not expose database configuration secrets', () => {
       const serialized = JSON.stringify(document);
 
-      expect(serialized).not.toContain('DB_PASSWORD');
+      const configuration = app.get<ConfigType<typeof databaseConfig>>(
+        databaseConfig.KEY,
+      );
 
-      const password = process.env.DB_PASSWORD;
+      const password = configuration.password;
 
-      if (password) {
-        expect(serialized).not.toContain(password);
-      }
+      expect(typeof password).toBe('string');
+
+      expect(password.length).toBeGreaterThan(0);
+
+      expect(serialized.includes('DB_PASSWORD')).toBe(false);
+
+      expect(serialized.includes(password)).toBe(false);
     });
 
     it('should not expose refresh tokens in JSON response schemas', () => {
       const schema = getSchema('LoginResponseDoc');
 
       expect(schema.properties).not.toHaveProperty('refreshToken');
+    });
+  });
+
+  describe('OpenAPI error contract security', () => {
+    it.each(['/api/v1/auth/register', '/api/v1/auth/login'])(
+      'should document both bad request response formats for %s',
+      (path) => {
+        const operation = getOperation(path, 'post');
+
+        expect(operation.responses['400']).toMatchObject({
+          content: {
+            'application/json': {
+              schema: {
+                oneOf: expect.arrayContaining([
+                  {
+                    $ref: getSchemaPath('ValidationErrorDoc'),
+                  },
+                  {
+                    $ref: getSchemaPath('HttpErrorDoc'),
+                  },
+                ]),
+              },
+            },
+          },
+        });
+      },
+    );
+
+    it('should document the registration conflict response schema', () => {
+      const operation = getOperation('/api/v1/auth/register', 'post');
+
+      expect(operation.responses['409']).toMatchObject({
+        content: {
+          'application/json': {
+            schema: {
+              $ref: getSchemaPath('HttpErrorDoc'),
+            },
+          },
+        },
+      });
+    });
+
+    it('should document validation errors as structured arrays', () => {
+      const schema = getSchema('ValidationErrorDoc');
+
+      expect(schema.properties?.message).toMatchObject({
+        type: 'array',
+        items: {
+          $ref: getSchemaPath('ValidationIssueDoc'),
+        },
+      });
+    });
+
+    it('should document conventional HTTP errors as strings', () => {
+      const schema = getSchema('HttpErrorDoc');
+
+      expect(schema.properties?.message).toMatchObject({
+        type: 'string',
+      });
+    });
+
+    it('should not include password properties in user response schemas', () => {
+      const schemas = ['UserResponseDoc', 'AuthenticatedUserDoc'];
+
+      for (const schemaName of schemas) {
+        const schema = getSchema(schemaName);
+
+        expect(schema.properties).not.toHaveProperty('password');
+
+        expect(schema.properties).not.toHaveProperty('passwordHash');
+
+        expect(schema.properties).not.toHaveProperty('refreshTokens');
+      }
+    });
+
+    it('should mark registration and login passwords as write-only', () => {
+      const schemas = ['RegisterRequestDoc', 'LoginRequestDoc'];
+
+      for (const schemaName of schemas) {
+        const schema = getSchema(schemaName);
+
+        expect(schema.properties?.password).toMatchObject({
+          writeOnly: true,
+          format: 'password',
+        });
+      }
+    });
+
+    it('should not expose internal session tracking properties', () => {
+      const schemas = [
+        'LoginResponseDoc',
+        'UserResponseDoc',
+        'AuthenticatedUserDoc',
+      ];
+
+      const sensitiveProperties = [
+        'refreshToken',
+        'tokenHash',
+        'familyId',
+        'replacedById',
+        'revokedAt',
+      ];
+
+      for (const schemaName of schemas) {
+        const schema = getSchema(schemaName);
+
+        for (const property of sensitiveProperties) {
+          expect(schema.properties).not.toHaveProperty(property);
+        }
+      }
+    });
+
+    it('should not expose actual signing secrets in OpenAPI examples', () => {
+      const configuration = app.get<ConfigType<typeof jwtConfig>>(
+        jwtConfig.KEY,
+      );
+
+      const schema = getSchema('LoginResponseDoc');
+
+      expect(schema.properties?.accessToken).toMatchObject({
+        example: '<access-token>',
+      });
+
+      expect(JSON.stringify(schema).includes(configuration.accessSecret)).toBe(
+        false,
+      );
+    });
+
+    it('should not expose internal configuration schemas', () => {
+      const schemas = Object.keys(document.components?.schemas ?? {});
+
+      expect(schemas).not.toContain('RefreshToken');
+
+      expect(schemas).not.toContain('User');
+
+      expect(schemas).not.toContain('JwtConfig');
+
+      expect(schemas).not.toContain('DatabaseConfig');
     });
   });
 
