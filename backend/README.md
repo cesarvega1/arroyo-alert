@@ -441,3 +441,87 @@ GitHub Actions validates:
 - Defense in depth
 - Automated testing
 - Continuous integration
+
+
+## Authentication Guards (AA-017)
+
+The API implements a global authentication guard following
+the Secure by Default principle.
+
+All HTTP endpoints require authentication unless explicitly
+marked with the `@Public()` decorator.
+
+### Public Endpoints
+
+| Method | Endpoint |
+|--------|----------|
+| GET | /api/v1 |
+| GET | /api/v1/health |
+| POST | /api/v1/auth/register |
+| POST | /api/v1/auth/login |
+| POST | /api/v1/auth/refresh |
+| POST | /api/v1/auth/logout |
+
+Public endpoints bypass the access-token guard but remain
+subject to their own security requirements, including CSRF
+protection, refresh-token validation and rate limiting
+where applicable.
+
+### Protected Endpoint
+
+GET /api/v1/auth/me
+
+Required header:
+
+Authorization: Bearer <access_token>
+
+The endpoint returns the authenticated user's identity,
+including:
+
+- id
+- roleId
+- fullName
+- email
+- isActive
+
+Sensitive properties such as password hashes and refresh
+tokens are never included in the authentication context.
+
+### Security Features
+
+- Global authentication through APP_GUARD.
+- Explicit public routes through @Public().
+- JWT signature and expiration validation.
+- Issuer and audience validation.
+- Access token type validation.
+- Active user verification.
+- Rejection of deleted and inactive users.
+- Current database-backed user information.
+- Authenticated user injection through @CurrentUser().
+- HTTP 401 for invalid authentication.
+- Cache-Control: no-store for authenticated profiles.
+
+### Security Considerations
+
+- Authentication requires a database lookup for each
+  protected request.
+- Public routes do not perform optional authentication.
+- Existing access tokens may remain valid until expiration
+  after logout, provided the user remains active.
+- Role-based and permission-based authorization will be
+  implemented in AA-018.
+
+### Testing Results
+
+| Metric | Result |
+|--------|--------|
+| Unit tests | 432 passed |
+| E2E tests | 181 passed |
+| Total automated tests | 613 passed |
+| Unit line coverage | 74.73% |
+| E2E line coverage | 93.36% |
+| Authentication guard unit coverage | 100% |
+| Authentication guard E2E coverage | 100% |
+| Lint warnings | 0 |
+| Lint errors | 0 |
+| Production build | Passed |

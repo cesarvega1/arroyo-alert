@@ -11,7 +11,12 @@ import {
   Res,
   ForbiddenException,
   UnauthorizedException,
+  Get,
 } from '@nestjs/common';
+
+import { CurrentUser } from './decorators/current-user.decorator.js';
+
+import type { AuthenticatedUser } from './interfaces/authenticated-user.interface.js';
 
 import { ConfigService } from '@nestjs/config';
 
@@ -27,6 +32,8 @@ import type { LoginResponseDto } from './dto/login-response.dto.js';
 
 import type { RefreshTokenResult } from './interfaces/refresh-token-result.interface.js';
 
+import { Public } from './decorators/public.decorator.js';
+
 import {
   REFRESH_TOKEN_COOKIE,
   CSRF_HEADER,
@@ -41,12 +48,14 @@ export class AuthController {
     private readonly configService: ConfigService,
   ) {}
 
+  @Public()
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   async register(@Body() input: unknown): Promise<UserResponseDto> {
     return this.authService.register(input);
   }
 
+  @Public()
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -69,6 +78,7 @@ export class AuthController {
     return result.response;
   }
 
+  @Public()
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')
@@ -105,6 +115,7 @@ export class AuthController {
     }
   }
 
+  @Public()
   @Post('logout')
   @HttpCode(HttpStatus.NO_CONTENT)
   @Header('Cache-Control', 'no-store')
@@ -133,6 +144,13 @@ export class AuthController {
     }
 
     this.clearRefreshTokenCookie(response);
+  }
+
+  @Get('me')
+  @HttpCode(HttpStatus.OK)
+  @Header('Cache-Control', 'no-store')
+  getMe(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
+    return user;
   }
 
   private getCookieOptions(): CookieOptions {

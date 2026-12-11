@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 
+import { APP_GUARD } from '@nestjs/core';
+
 import { ConfigModule } from '@nestjs/config';
 import type { ConfigType } from '@nestjs/config';
 
@@ -24,7 +26,10 @@ import { AuthService } from './auth.service.js';
 import { PasswordService } from './services/password.service.js';
 
 import { TokenService } from './services/token.service.js';
+
 import { RefreshTokenService } from './services/refresh-token.service.js';
+
+import { AuthenticationGuard } from './guards/authentication.guard.js';
 
 @Module({
   imports: [
@@ -66,7 +71,17 @@ import { RefreshTokenService } from './services/refresh-token.service.js';
 
   controllers: [AuthController],
 
-  providers: [AuthService, PasswordService, TokenService, RefreshTokenService],
+  providers: [
+    AuthService,
+    PasswordService,
+    TokenService,
+    RefreshTokenService,
+
+    {
+      provide: APP_GUARD,
+      useClass: AuthenticationGuard,
+    },
+  ],
 
   exports: [AuthService, PasswordService, TokenService, RefreshTokenService],
 })
