@@ -33,6 +33,9 @@ import type { LoginResponseDto } from './dto/login-response.dto.js';
 import type { RefreshTokenResult } from './interfaces/refresh-token-result.interface.js';
 
 import { Public } from './decorators/public.decorator.js';
+import { Permissions } from './decorators/permissions.decorator.js';
+
+import { PermissionName } from '../permissions/enums/permission-name.enum.js';
 
 import {
   REFRESH_TOKEN_COOKIE,
@@ -146,6 +149,7 @@ export class AuthController {
     this.clearRefreshTokenCookie(response);
   }
 
+  @Permissions(PermissionName.USERS_READ_OWN)
   @Get('me')
   @HttpCode(HttpStatus.OK)
   @Header('Cache-Control', 'no-store')

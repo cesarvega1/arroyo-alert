@@ -29,7 +29,13 @@ import { TokenService } from './services/token.service.js';
 
 import { RefreshTokenService } from './services/refresh-token.service.js';
 
+import { AuthorizationService } from './services/authorization.service.js';
+
 import { AuthenticationGuard } from './guards/authentication.guard.js';
+
+import { RolesGuard } from './guards/roles.guard.js';
+
+import { PermissionsGuard } from './guards/permissions.guard.js';
 
 @Module({
   imports: [
@@ -76,13 +82,30 @@ import { AuthenticationGuard } from './guards/authentication.guard.js';
     PasswordService,
     TokenService,
     RefreshTokenService,
+    AuthorizationService,
 
     {
       provide: APP_GUARD,
       useClass: AuthenticationGuard,
     },
+
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
+    },
+
+    {
+      provide: APP_GUARD,
+      useClass: PermissionsGuard,
+    },
   ],
 
-  exports: [AuthService, PasswordService, TokenService, RefreshTokenService],
+  exports: [
+    AuthService,
+    PasswordService,
+    TokenService,
+    RefreshTokenService,
+    AuthorizationService,
+  ],
 })
 export class AuthModule {}
