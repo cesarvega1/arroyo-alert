@@ -525,3 +525,115 @@ tokens are never included in the authentication context.
 | Lint warnings | 0 |
 | Lint errors | 0 |
 | Production build | Passed |
+
+
+## Roles and Permissions Authorization (AA-018)
+
+The API implements Role-Based Access Control (RBAC)
+with granular permissions stored in PostgreSQL.
+
+### Authorization Architecture
+
+The security pipeline executes three global guards:
+
+1. AuthenticationGuard
+2. RolesGuard
+3. PermissionsGuard
+
+Authentication validates the user's identity.
+Authorization determines whether the authenticated
+user has the privileges required by the endpoint.
+
+### Authorization Components
+
+- AuthorizationService
+- AuthorizationContext
+- RolesGuard
+- PermissionsGuard
+- @Roles() decorator
+- @Permissions() decorator
+
+### Authorization Rules
+
+- Role requirements use OR logic.
+- Permission requirements use AND logic.
+- Combined role and permission requirements must
+  both be satisfied.
+- Empty authorization requirements deny access.
+- Administrators cannot bypass explicit restrictions.
+- Method-level metadata overrides controller-level metadata.
+- Authorization contexts are reused within a single request.
+- Roles and permissions are retrieved from PostgreSQL.
+- Permissions are not stored inside access tokens.
+
+### Role and Permission Matrix
+
+| Role | Initially Assigned Permissions |
+|------|--------------------------------|
+| ADMIN | 24 |
+| MODERATOR | 14 |
+| CITIZEN | 8 |
+
+Total defined permissions: 24.
+Total initial role-permission assignments: 46.
+
+### Protected Profile Endpoint
+
+GET /api/v1/auth/me
+
+Requirements:
+
+- Valid access token.
+- Active user account.
+- users.read_own permission.
+
+### HTTP Security Responses
+
+| Status | Description |
+|--------|-------------|
+| 200 | Authorized request |
+| 401 | Missing or invalid authentication |
+| 403 | Insufficient roles or permissions |
+
+### Security Considerations
+
+- Authorization is evaluated using current database
+  assignments on each restricted request.
+- Authorization contexts are not shared between requests.
+- Public routes with authorization requirements deny
+  access when no authenticated user is available.
+- Ownership permissions require additional resource-level
+  ownership validation.
+- Test-only authorization controllers are not exposed
+  in production.
+- Concurrent privilege changes may affect subsequent
+  requests rather than operations already in progress.
+- Permission revocation testing currently uses an isolated
+  database transaction with a redirected repository.
+  Additional committed revocation tests are planned
+  for AA-020.
+
+### Testing Results
+
+| Metric | Result |
+|--------|--------|
+| New unit tests | 92 |
+| New E2E tests | 42 |
+| Total unit tests | 524 passed |
+| Total E2E tests | 223 passed |
+| Total automated tests | 747 passed |
+| Unit statement coverage | 76.40% |
+| Unit branch coverage | 67.51% |
+| Unit function coverage | 67.30% |
+| Unit line coverage | 77.95% |
+| E2E statement coverage | 94.10% |
+| E2E branch coverage | 76.68% |
+| E2E function coverage | 99.13% |
+| E2E line coverage | 93.92% |
+| AuthorizationService unit line coverage | 100% |
+| AuthorizationService E2E line coverage | 93.75% |
+| RolesGuard unit and E2E line coverage | 100% |
+| PermissionsGuard unit and E2E line coverage | 100% |
+| Lint warnings | 0 |
+| Lint errors | 0 |
+| Production build | Passed |
