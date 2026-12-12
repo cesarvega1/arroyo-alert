@@ -9,7 +9,7 @@ import { RolesModule } from './modules/roles/roles.module.js';
 import { PermissionsModule } from './modules/permissions/permissions.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
-import refreshTokenConfig from './config/configuration/refresh-token.config.js';
+import { IncidentCategoriesModule } from './modules/incident-categories/incident-categories.module.js';
 
 import { validate } from './config/validators/env.validation.js';
 import { DatabaseModule } from './database/database.module.js';
@@ -17,6 +17,7 @@ import { DatabaseModule } from './database/database.module.js';
 import appConfig from './config/configuration/app.config.js';
 import databaseConfig from './config/configuration/database.config.js';
 import jwtConfig from './config/configuration/jwt.config.js';
+import refreshTokenConfig from './config/configuration/refresh-token.config.js';
 
 @Module({
   imports: [
@@ -34,6 +35,7 @@ import jwtConfig from './config/configuration/jwt.config.js';
     PermissionsModule,
     UsersModule,
     AuthModule,
+    IncidentCategoriesModule,
   ],
 
   controllers: [AppController],
