@@ -8,7 +8,6 @@
   "type": "module",
   "scripts": {
     "build": "nest build",
-    "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
     "start:dev": "nest start --watch",
@@ -26,15 +25,22 @@
     "migration:revert": "npm run build && typeorm migration:revert -d dist/database/data-source.js",
     "migration:show": "npm run build && typeorm migration:show -d dist/database/data-source.js",
     "migration:show:test": "npm run build && cross-env NODE_ENV=test typeorm migration:show -d dist/database/data-source.js",
-"migration:run:test": "npm run build && cross-env NODE_ENV=test typeorm migration:run -d dist/database/data-source.js",
-"migration:revert:test": "npm run build && cross-env NODE_ENV=test typeorm migration:revert -d dist/database/data-source.js"
+    "migration:run:test": "npm run build && cross-env NODE_ENV=test typeorm migration:run -d dist/database/data-source.js",
+    "migration:revert:test": "npm run build && cross-env NODE_ENV=test typeorm migration:revert -d dist/database/data-source.js",
+    "seed": "npm run build && node dist/database/seeds/run-seeds.js",
+    "seed:test": "npm run build && cross-env NODE_ENV=test node dist/database/seeds/run-seeds.js"
   },
   "dependencies": {
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.1.1",
     "@nestjs/core": "^12.0.1",
+    "@nestjs/jwt": "^12.0.5",
     "@nestjs/platform-express": "^12.0.1",
+    "@nestjs/swagger": "^12.1.3",
+    "@nestjs/throttler": "^6.8.0",
     "@nestjs/typeorm": "^12.0.3",
+    "argon2": "^0.45.2",
+    "cookie-parser": "^1.4.7",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
@@ -43,9 +49,9 @@
   },
   "devDependencies": {
     "@nestjs/cli": "^12.0.0",
-    "@nestjs/mau": "^0.2.6",
     "@nestjs/schematics": "^12.0.0",
     "@nestjs/testing": "^12.0.1",
+    "@types/cookie-parser": "^1.4.10",
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
     "@types/supertest": "^7.0.0",
@@ -59,5 +65,10 @@
     "typescript": "^6.0.2",
     "vite": "^8.0.0",
     "vitest": "^4.1.2"
+  },
+  "overrides": {
+    "@nestjs/cli": {
+      "minimatch": "11.0.12"
+    }
   }
 }

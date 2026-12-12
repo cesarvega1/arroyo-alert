@@ -6,11 +6,18 @@ describe('Environment validation', () => {
     NODE_ENV: 'development',
     PORT: '3000',
     API_PREFIX: 'api/v1',
+
     DB_HOST: '127.0.0.1',
     DB_PORT: '5434',
     DB_USER: 'arroyo',
     DB_PASSWORD: 'mock_password',
     DB_NAME: 'arroyo_alert',
+
+    JWT_ACCESS_SECRET: 'a'.repeat(128),
+    JWT_ACCESS_EXPIRES_IN: '900',
+    JWT_ISSUER: 'arroyo-alert-api',
+    JWT_AUDIENCE: 'arroyo-alert-client',
+    REFRESH_TOKEN_EXPIRES_IN: '604800',
   };
 
   const testConfig = {
@@ -27,6 +34,8 @@ describe('Environment validation', () => {
         ...validConfig,
         PORT: 3000,
         DB_PORT: 5434,
+        JWT_ACCESS_EXPIRES_IN: 900,
+        REFRESH_TOKEN_EXPIRES_IN: 604800,
       });
     });
 

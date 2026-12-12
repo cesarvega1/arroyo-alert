@@ -11,6 +11,9 @@ REST API for citizen reporting, flood monitoring, incident management and real-t
 - PostgreSQL 16
 - PostGIS 3.7
 - Zod
+- Argon2id
+- JSON Web Tokens (JWT)
+- Cookie Parser
 - Vitest
 - Supertest
 - Docker
@@ -31,7 +34,31 @@ Create the local environment files using the provided templates:
 
 Configure the database credentials according to the infrastructure configuration.
 
-Never commit real environment files or credentials.
+Generate a JWT access secret with 64 random bytes encoded as hexadecimal:
+
+```bash
+openssl rand -hex 64
+```
+
+Use independent JWT secrets for each environment.
+
+Set the generated value as `JWT_ACCESS_SECRET` in the corresponding local environment file.
+
+Never commit real environment files or secret values.
+
+### Authentication Configuration
+
+| Variable | Default | Description |
+|---|---|---|
+| JWT_ACCESS_SECRET | Required | 128-character hexadecimal secret |
+| JWT_ACCESS_EXPIRES_IN | 900 | Access token lifetime in seconds |
+| JWT_ISSUER | Required | JWT issuer |
+| JWT_AUDIENCE | Required | JWT audience |
+| REFRESH_TOKEN_EXPIRES_IN | 604800 | Absolute session lifetime in seconds |
+
+Access token expiration must be between 60 and 900 seconds.
+
+Refresh token expiration must be between 86400 and 604800 seconds.
 
 ## Database Environments
 
@@ -59,10 +86,38 @@ npm run migration:create -- src/database/migrations/MigrationName
 
 Automatic schema synchronization is disabled. All database schema changes must be managed through migrations.
 
+The refresh token session tracking migration introduces:
+
+- Session family identifiers.
+- Replacement token references.
+- Unique token hash constraints.
+- Session family indexes.
+- A partial unique index preventing multiple non-revoked tokens within the same family.
+
+## Database Seeders
+
+Initialize roles and permissions:
+
+```bash
+npm run seed
+```
+
+Initialize the testing database:
+
+```bash
+npm run seed:test
+```
+
 ## Running the Application
 
 ```bash
 npm run start:dev
+```
+
+Default API URL:
+
+```text
+http://localhost:3000/api/v1
 ```
 
 ## API Endpoints
@@ -71,25 +126,291 @@ npm run start:dev
 |---|---|---|
 | GET | /api/v1 | API information |
 | GET | /api/v1/health | Application and database health |
+| POST | /api/v1/auth/register | Citizen registration |
+| POST | /api/v1/auth/login | User authentication |
+| POST | /api/v1/auth/refresh | Session renewal |
+| POST | /api/v1/auth/logout | Session revocation |
 
 The health endpoint returns HTTP 200 when PostgreSQL is available and HTTP 503 when the database health query fails.
 
+## Authentication
+
+The authentication system implements:
+
+- Citizen registration.
+- Argon2id password hashing.
+- Short-lived JWT access tokens.
+- Cryptographically secure opaque refresh tokens.
+- SHA-256 refresh token hashing.
+- Persistent session families.
+- Transactional token rotation.
+- Refresh token reuse detection.
+- Session revocation.
+- HttpOnly cookies.
+- CSRF protection through a mandatory custom header.
+- Authentication rate limiting.
+
+### Register
+
+```http
+POST /api/v1/auth/register
+Content-Type: application/json
+```
+
+Request:
+
+```json
+{
+  "fullName": "Example Citizen",
+  "email": "citizen@example.com",
+  "password": "ExamplePassword2026"
+}
+```
+
+Successful response:
+
+```http
+201 Created
+```
+
+Registration automatically assigns the CITIZEN role.
+
+Registration does not automatically create an authenticated session.
+
+### Login
+
+```http
+POST /api/v1/auth/login
+Content-Type: application/json
+X-CSRF-Protection: 1
+```
+
+Request:
+
+```json
+{
+  "email": "citizen@example.com",
+  "password": "ExamplePassword2026"
+}
+```
+
+Successful response:
+
+```http
+200 OK
+Cache-Control: no-store
+```
+
+The response body contains:
+
+- Access token.
+- Token type.
+- Access token expiration.
+- Public user information.
+
+The refresh token is delivered separately through an HttpOnly cookie and is never included in the JSON response.
+
+### Refresh
+
+```http
+POST /api/v1/auth/refresh
+X-CSRF-Protection: 1
+```
+
+The client must provide the refresh token cookie.
+
+Successful response:
+
+```http
+200 OK
+Cache-Control: no-store
+```
+
+A successful refresh:
+
+1. Validates the current refresh token.
+2. Revokes the previous token.
+3. Creates a replacement token.
+4. Preserves the original session expiration.
+5. Generates a new access token.
+6. Updates the refresh token cookie.
+
+Invalid, expired, or reused refresh tokens are rejected with HTTP 401.
+
+Reuse detection revokes the affected session family.
+
+### Logout
+
+```http
+POST /api/v1/auth/logout
+X-CSRF-Protection: 1
+```
+
+Successful response:
+
+```http
+204 No Content
+Cache-Control: no-store
+```
+
+Logout revokes the associated refresh token family and clears the refresh token cookie.
+
+Repeated logout requests are idempotent, subject to rate limiting.
+
+Independent session families remain unaffected.
+
+## Refresh Token Security
+
+Refresh tokens are generated using 64 cryptographically secure random bytes encoded as hexadecimal.
+
+Only SHA-256 token hashes are persisted in PostgreSQL.
+
+Each successful login creates an independent session family.
+
+Refresh token rotation and session revocation use database transactions and pessimistic locking to coordinate concurrent operations.
+
+The original session expiration is preserved during rotation.
+
+Reusing a previously revoked refresh token invalidates the corresponding session family.
+
+## Cookie Security
+
+| Attribute | Configuration |
+|---|---|
+| Name | refresh_token |
+| HttpOnly | true |
+| Secure | Enabled in production |
+| SameSite | Strict |
+| Path | /api/v1/auth |
+| Domain | Not explicitly configured |
+| Expiration | Absolute session expiration |
+
+The cookie path is derived from the configured API prefix.
+
+Production environments must use HTTPS.
+
+## CSRF Protection
+
+Login, refresh and logout require:
+
+```http
+X-CSRF-Protection: 1
+```
+
+Requests without the required header or with an invalid value are rejected with HTTP 403.
+
+This custom header is not a cryptographic secret.
+
+Its effectiveness depends on restrictive CORS configuration and browser enforcement.
+
+The initial web deployment should use a same-site frontend and backend architecture.
+
+## Rate Limiting
+
+Login, refresh and logout are protected by rate limiting.
+
+The current limit is five requests per minute per client IP for each endpoint.
+
+Excessive requests return HTTP 429.
+
+The current rate limiter uses in-memory storage.
+
+## Security Considerations and Production Requirements
+
+The following considerations must be addressed before production deployment:
+
+- Configure restrictive CORS policies.
+- Enforce HTTPS.
+- Configure trusted proxies appropriately.
+- Introduce distributed rate limiting when running multiple API instances.
+- Implement registration abuse protection.
+- Define expired session cleanup and retention policies.
+- Preserve revoked token records long enough to support reuse detection.
+- Implement security event monitoring and session revocation auditing.
+- Prevent sensitive authentication data from appearing in application logs.
+- Handle compensating session revocation failures.
+- Coordinate refresh requests on the frontend to prevent accidental concurrent token reuse.
+
+Previously issued access tokens remain valid until their expiration after logout.
+
+Immediate JWT invalidation is not implemented in the current authentication flow.
+
+Authentication and authorization guards are managed in subsequent development tasks.
+
+The session tracking migration must be reviewed before applying it to an existing database containing legacy refresh token records.
+
 ## Testing
+
+Run unit tests:
 
 ```bash
 npm run test
-npm run test:cov
+```
+
+Run end-to-end tests:
+
+```bash
 npm run test:e2e
 ```
 
-Unit tests use mocked dependencies. End-to-end tests use an isolated PostgreSQL database with PostGIS.
+Generate unit test coverage:
+
+```bash
+npm run test -- --coverage
+```
+
+Generate E2E test coverage:
+
+```bash
+npm run test:e2e -- --coverage
+```
+
+Unit tests use mocked dependencies.
+
+End-to-end tests use an isolated PostgreSQL database with PostGIS.
 
 Database migrations must be applied to the testing database before running E2E tests.
+
+### Authentication Test Coverage
+
+Authentication tests cover:
+
+- Citizen registration.
+- Password hashing and credential verification.
+- JWT generation and validation.
+- Environment configuration validation.
+- Refresh token generation and hashing.
+- Session persistence.
+- Transactional token rotation.
+- Concurrent refresh requests.
+- Refresh token reuse detection.
+- Expired and invalid tokens.
+- Inactive users.
+- Transaction rollback.
+- Session isolation.
+- Cookie security.
+- CSRF protection.
+- Logout and session revocation.
+- Rate limiting.
+
+### AA-016 Validation Snapshot
+
+| Metric | Result |
+|---|---|
+| Unit tests | 381 passed |
+| E2E tests | 156 passed |
+| Automated tests | 537 passed |
+| Manual validation | 10 passed |
+| Unit test line coverage | 72.43% |
+| E2E line coverage | 92.76% |
+
+Unit and E2E coverage are measured independently.
 
 ## Code Quality
 
 ```bash
 npm run format
+npx prettier --check "src/**/*.ts" "test/**/*.ts"
 npm run lint -- --deny-warnings
 npm run build
 ```
@@ -111,9 +432,543 @@ GitHub Actions validates:
 ## Architecture Principles
 
 - Modular architecture
+- SOLID principles
 - Separation of concerns
+- Dependency injection
 - Environment isolation
 - Migration-based database management
 - Secure configuration
+- Defense in depth
 - Automated testing
 - Continuous integration
+
+
+## Authentication Guards (AA-017)
+
+The API implements a global authentication guard following
+the Secure by Default principle.
+
+All HTTP endpoints require authentication unless explicitly
+marked with the `@Public()` decorator.
+
+### Public Endpoints
+
+| Method | Endpoint |
+|--------|----------|
+| GET | /api/v1 |
+| GET | /api/v1/health |
+| POST | /api/v1/auth/register |
+| POST | /api/v1/auth/login |
+| POST | /api/v1/auth/refresh |
+| POST | /api/v1/auth/logout |
+
+Public endpoints bypass the access-token guard but remain
+subject to their own security requirements, including CSRF
+protection, refresh-token validation and rate limiting
+where applicable.
+
+### Protected Endpoint
+
+GET /api/v1/auth/me
+
+Required header:
+
+Authorization: Bearer <access_token>
+
+The endpoint returns the authenticated user's identity,
+including:
+
+- id
+- roleId
+- fullName
+- email
+- isActive
+
+Sensitive properties such as password hashes and refresh
+tokens are never included in the authentication context.
+
+### Security Features
+
+- Global authentication through APP_GUARD.
+- Explicit public routes through @Public().
+- JWT signature and expiration validation.
+- Issuer and audience validation.
+- Access token type validation.
+- Active user verification.
+- Rejection of deleted and inactive users.
+- Current database-backed user information.
+- Authenticated user injection through @CurrentUser().
+- HTTP 401 for invalid authentication.
+- Cache-Control: no-store for authenticated profiles.
+
+### Security Considerations
+
+- Authentication requires a database lookup for each
+  protected request.
+- Public routes do not perform optional authentication.
+- Existing access tokens may remain valid until expiration
+  after logout, provided the user remains active.
+- Role-based and permission-based authorization will be
+  implemented in AA-018.
+
+### Testing Results
+
+| Metric | Result |
+|--------|--------|
+| Unit tests | 432 passed |
+| E2E tests | 181 passed |
+| Total automated tests | 613 passed |
+| Unit line coverage | 74.73% |
+| E2E line coverage | 93.36% |
+| Authentication guard unit coverage | 100% |
+| Authentication guard E2E coverage | 100% |
+| Lint warnings | 0 |
+| Lint errors | 0 |
+| Production build | Passed |
+
+
+## Roles and Permissions Authorization (AA-018)
+
+The API implements Role-Based Access Control (RBAC)
+with granular permissions stored in PostgreSQL.
+
+### Authorization Architecture
+
+The security pipeline executes three global guards:
+
+1. AuthenticationGuard
+2. RolesGuard
+3. PermissionsGuard
+
+Authentication validates the user's identity.
+Authorization determines whether the authenticated
+user has the privileges required by the endpoint.
+
+### Authorization Components
+
+- AuthorizationService
+- AuthorizationContext
+- RolesGuard
+- PermissionsGuard
+- @Roles() decorator
+- @Permissions() decorator
+
+### Authorization Rules
+
+- Role requirements use OR logic.
+- Permission requirements use AND logic.
+- Combined role and permission requirements must
+  both be satisfied.
+- Empty authorization requirements deny access.
+- Administrators cannot bypass explicit restrictions.
+- Method-level metadata overrides controller-level metadata.
+- Authorization contexts are reused within a single request.
+- Roles and permissions are retrieved from PostgreSQL.
+- Permissions are not stored inside access tokens.
+
+### Role and Permission Matrix
+
+| Role | Initially Assigned Permissions |
+|------|--------------------------------|
+| ADMIN | 24 |
+| MODERATOR | 14 |
+| CITIZEN | 8 |
+
+Total defined permissions: 24.
+Total initial role-permission assignments: 46.
+
+### Protected Profile Endpoint
+
+GET /api/v1/auth/me
+
+Requirements:
+
+- Valid access token.
+- Active user account.
+- users.read_own permission.
+
+### HTTP Security Responses
+
+| Status | Description |
+|--------|-------------|
+| 200 | Authorized request |
+| 401 | Missing or invalid authentication |
+| 403 | Insufficient roles or permissions |
+
+### Security Considerations
+
+- Authorization is evaluated using current database
+  assignments on each restricted request.
+- Authorization contexts are not shared between requests.
+- Public routes with authorization requirements deny
+  access when no authenticated user is available.
+- Ownership permissions require additional resource-level
+  ownership validation.
+- Test-only authorization controllers are not exposed
+  in production.
+- Concurrent privilege changes may affect subsequent
+  requests rather than operations already in progress.
+- Permission revocation testing currently uses an isolated
+  database transaction with a redirected repository.
+  Additional committed revocation tests are planned
+  for AA-020.
+
+### Testing Results
+
+| Metric | Result |
+|--------|--------|
+| New unit tests | 92 |
+| New E2E tests | 42 |
+| Total unit tests | 524 passed |
+| Total E2E tests | 223 passed |
+| Total automated tests | 747 passed |
+| Unit statement coverage | 76.40% |
+| Unit branch coverage | 67.51% |
+| Unit function coverage | 67.30% |
+| Unit line coverage | 77.95% |
+| E2E statement coverage | 94.10% |
+| E2E branch coverage | 76.68% |
+| E2E function coverage | 99.13% |
+| E2E line coverage | 93.92% |
+| AuthorizationService unit line coverage | 100% |
+| AuthorizationService E2E line coverage | 93.75% |
+| RolesGuard unit and E2E line coverage | 100% |
+| PermissionsGuard unit and E2E line coverage | 100% |
+| Lint warnings | 0 |
+| Lint errors | 0 |
+| Production build | Passed |
+
+
+## Swagger and OpenAPI Documentation (AA-019)
+
+The Arroyo Alert API provides interactive REST API
+documentation using Swagger and OpenAPI.
+
+### Technology
+
+- @nestjs/swagger 12.1.3
+- OpenAPI 3
+- Swagger UI
+- NestJS 12
+- Zod validation
+
+### Documentation Endpoints
+
+| Endpoint | Description |
+|----------|-------------|
+| GET /api/v1/docs | Interactive Swagger UI |
+| GET /api/v1/docs-json | OpenAPI JSON specification |
+
+### Environment Availability
+
+| Environment | Swagger |
+|-------------|---------|
+| Development | Enabled |
+| Testing | Enabled |
+| Production | Disabled |
+
+### Documented API Endpoints
+
+| Method | Endpoint | Security |
+|--------|----------|----------|
+| GET | /api/v1 | Public |
+| GET | /api/v1/health | Public |
+| POST | /api/v1/auth/register | Public |
+| POST | /api/v1/auth/login | CSRF header |
+| POST | /api/v1/auth/refresh | HttpOnly cookie and CSRF |
+| POST | /api/v1/auth/logout | CSRF and optional cookie |
+| GET | /api/v1/auth/me | Bearer JWT and permission |
+
+### Documentation Architecture
+
+Swagger configuration is isolated from the application
+bootstrap logic.
+
+- setup-swagger.ts
+- setup-swagger.spec.ts
+- Module-specific documentation classes
+- Shared HTTP error documentation
+- OpenAPI end-to-end tests
+
+Documentation classes implement existing DTO contracts
+without replacing Zod runtime validation.
+
+Registration and login schemas explicitly reject
+additional properties in their OpenAPI definitions.
+
+### Authentication
+
+Swagger documents two security schemes:
+
+- access-token: JWT Bearer authentication.
+- refresh-cookie: HttpOnly refresh token session.
+
+Login, refresh, and logout require the following header:
+
+    x-csrf-protection: 1
+
+The browser manages the HttpOnly session cookie.
+Refresh tokens must not be entered manually in Swagger UI.
+
+### Security Considerations
+
+- Swagger is disabled in production.
+- Authorization persistence is disabled.
+- Raw documentation is restricted to JSON.
+- JWT signing secrets are not documented.
+- Database credentials are not documented.
+- Password hashes are not exposed.
+- Refresh token hashes are not exposed.
+- Refresh tokens are not included in JSON responses.
+- Documentation does not replace runtime security guards.
+- Zod and OpenAPI constraints must remain synchronized.
+- Production-mode documentation tests use an isolated
+  testing database and simulated production configuration.
+
+### Manual Validation
+
+1. Register a test citizen.
+2. Authenticate using the login endpoint.
+3. Copy the returned access token.
+4. Authorize Swagger using the access-token scheme.
+5. Retrieve the authenticated user profile.
+6. Refresh the session using the CSRF header.
+7. Logout using the CSRF header.
+8. Verify that subsequent refresh requests return HTTP 401.
+
+Previously issued access tokens may remain valid until
+expiration after logout.
+
+### Dependency Security
+
+Removed the unused @nestjs/mau development dependency
+and its associated deployment script.
+
+The latest dependency audit reported:
+
+- Production vulnerabilities: 0
+- Critical vulnerabilities: 0
+- High vulnerabilities: 0
+- Moderate vulnerabilities: 0
+- Low development vulnerabilities: 2
+
+Remaining development findings are related to minimatch
+and @nestjs/cli and will be reviewed during AA-020.
+
+### Testing Results
+
+| Metric | Result |
+|--------|--------|
+| New unit tests | 23 |
+| New E2E tests | 63 |
+| Total unit tests | 547 passed |
+| Total E2E tests | 286 passed |
+| Total automated tests | 833 passed |
+| Total test files | 42 |
+| Unit statement coverage | 77.95% |
+| Unit branch coverage | 68.48% |
+| Unit function coverage | 65.45% |
+| Unit line coverage | 79.38% |
+| E2E statement coverage | 94.48% |
+| E2E branch coverage | 76.60% |
+| E2E function coverage | 99.17% |
+| E2E line coverage | 94.32% |
+| Swagger unit coverage | 100% |
+| Swagger E2E line coverage | 92.30% |
+| Lint warnings | 0 |
+| Lint errors | 0 |
+| Production build | Passed |
+
+
+## Security Testing and Sprint Validation (AA-020)
+
+AA-020 completes the Authentication and Security sprint
+by strengthening automated security testing, validating
+dependency integrity, and verifying the behavior of
+authentication, authorization, and session management.
+
+### Dependency Security
+
+Resolved the remaining low-severity dependency findings
+associated with minimatch and @nestjs/cli.
+
+The project uses a scoped npm override:
+
+    "overrides": {
+      "@nestjs/cli": {
+        "minimatch": "11.0.12"
+      }
+    }
+
+This correction preserves NestJS CLI 12.0.15 without
+introducing unnecessary dependency downgrades.
+
+Latest dependency audit:
+
+- Critical vulnerabilities: 0
+- High vulnerabilities: 0
+- Moderate vulnerabilities: 0
+- Low vulnerabilities: 0
+- Production vulnerabilities: 0
+
+The override should be removed when NestJS CLI officially
+adopts a corrected and compatible minimatch version.
+
+### Authentication Security
+
+Additional HTTP integration tests validate:
+
+- Authorization header enforcement.
+- Rejection of tokens supplied through query parameters.
+- Rejection of unsupported token transport mechanisms.
+- Rejection of unsigned JWTs.
+- Rejection of unsupported signing algorithms.
+- Rejection of invalid signing secrets.
+- Rejection of future-issued tokens.
+- Rejection of excessive token lifetimes.
+- Rejection of tokens that are not yet active.
+- Generic authentication error responses.
+- Authentication failure isolation.
+
+### Session Security
+
+Extended refresh token and logout testing includes:
+
+- Independent session families.
+- Concurrent rotation of independent sessions.
+- Refresh token replay detection.
+- Session family revocation.
+- Isolation between unrelated users.
+- Isolation between sessions of the same user.
+- Account deactivation.
+- Access token behavior after logout.
+- Transaction failure handling.
+- Replacement token persistence.
+- Pessimistic user locking.
+
+### Authorization Security
+
+Committed database changes are tested without replacing
+the authorization service with mocks.
+
+The tests validate:
+
+- Immediate permission revocation on subsequent requests.
+- Permission restoration without issuing new access tokens.
+- Permission enforcement across users sharing a role.
+- Isolation between unrelated roles.
+- Multi-permission requirements.
+- Combined role and permission requirements.
+- Permission enforcement on the authenticated profile endpoint.
+
+E2E test files execute sequentially to prevent concurrent
+mutations of shared security data.
+
+Revoked test permissions are restored using finally blocks.
+
+### Swagger Hardening
+
+Improved the OpenAPI documentation by:
+
+- Documenting both HTTP 400 response formats.
+- Using oneOf for structured and conventional errors.
+- Documenting the HTTP 409 conflict response schema.
+- Validating write-only password properties.
+- Verifying effective JWT and database configuration secrets.
+- Preventing sensitive values from appearing in test assertions.
+- Verifying that internal session properties are not exposed.
+
+### Automated Testing
+
+| Testing category | New tests |
+|------------------|-----------|
+| Authentication security E2E | 20 |
+| Session security E2E | 8 |
+| Committed permission changes E2E | 6 |
+| Swagger hardening E2E | 10 |
+| Refresh token transaction unit tests | 31 |
+| AuthController session unit tests | 40 |
+| AuthService security unit tests | 18 |
+| Total new tests | 133 |
+
+### Final Testing Results
+
+| Metric | Result |
+|--------|--------|
+| Unit test files | 33 |
+| E2E test files | 13 |
+| Total test files | 46 |
+| Unit tests | 636 passed |
+| E2E tests | 330 passed |
+| Total automated tests | 966 passed |
+| Failed tests | 0 |
+
+### Code Coverage
+
+| Metric | Unit | E2E |
+|--------|------|-----|
+| Statements | 93.58% | 94.48% |
+| Branches | 91.51% | 76.60% |
+| Functions | 77.27% | 99.17% |
+| Lines | 95.46% | 94.32% |
+
+### Critical Component Unit Coverage
+
+| Component | Statements | Branches | Functions | Lines |
+|-----------|------------|----------|-----------|-------|
+| AuthController | 100% | 100% | 100% | 100% |
+| AuthService | 91.30% | 88.88% | 85.71% | 91.30% |
+| RefreshTokenService | 100% | 100% | 100% | 100% |
+| TokenService | 92.30% | 100% | 80% | 92.30% |
+| PasswordService | 100% | 100% | 100% | 100% |
+| AuthorizationService | 100% | 100% | 100% | 100% |
+| AuthenticationGuard | 100% | 100% | 100% | 100% |
+| PermissionsGuard | 100% | 91.66% | 100% | 100% |
+| RolesGuard | 100% | 90% | 100% | 100% |
+| UsersService | 98.18% | 97.05% | 100% | 98.18% |
+
+### Quality Gate
+
+The following local validations were completed:
+
+- [x] Reproducible dependency installation
+- [x] Prettier formatting validation
+- [x] Oxlint validation
+- [x] Unit testing
+- [x] Test database migrations
+- [x] End-to-end testing
+- [x] Production build
+- [x] Full dependency security audit
+- [x] Production dependency security audit
+
+### Security Limitations and Future Improvements
+
+- Previously issued access tokens remain valid until
+  expiration after logout, provided the account remains
+  active and retains the required permissions.
+- Permission changes are enforced on subsequent requests,
+  not retroactively on requests already in progress.
+- Compensating session revocation may fail during
+  database outages.
+- Unit transaction mocks do not replace real database
+  transaction and concurrency testing.
+- Production requires HTTPS and appropriate CORS policies.
+- Distributed rate limiting and registration abuse
+  prevention remain future improvements.
+- Refresh token retention and cleanup policies must
+  be implemented before production deployment.
+- E2E coverage targets of 95% for lines and 80% for
+  branches remain improvement goals.
+- Concurrent E2E executions against the same testing
+  database must be avoided.
+- Zero reported dependency vulnerabilities does not
+  guarantee the absence of application vulnerabilities.
+
+### Sprint 01 Status
+
+Authentication and authorization foundations have been
+implemented and validated locally.
+
+Final sprint completion remains subject to successful
+remote CI validation, pull request integration, and
+release validation.

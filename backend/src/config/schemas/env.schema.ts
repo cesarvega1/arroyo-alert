@@ -21,7 +21,32 @@ export const envSchema = z
     DB_PASSWORD: z.string().min(1),
 
     DB_NAME: z.string().trim().min(1),
+
+    // JWT configuration
+    JWT_ACCESS_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, {
+      message: 'JWT secret must contain 128 hexadecimal characters',
+    }),
+
+    JWT_ACCESS_EXPIRES_IN: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(900)
+      .default(900),
+
+    JWT_ISSUER: z.string().trim().min(1),
+
+    JWT_AUDIENCE: z.string().trim().min(1),
+
+    // Refresh token configuration
+    REFRESH_TOKEN_EXPIRES_IN: z.coerce
+      .number()
+      .int()
+      .min(86_400)
+      .max(604_800)
+      .default(604_800),
   })
+
   .superRefine((env, ctx) => {
     if (env.NODE_ENV === 'test') {
       if (env.DB_HOST !== '127.0.0.1') {
@@ -57,4 +82,5 @@ export const envSchema = z
       }
     }
   });
+
 export type EnvConfig = z.infer<typeof envSchema>;
