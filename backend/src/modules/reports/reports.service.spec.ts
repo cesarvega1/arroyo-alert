@@ -12,6 +12,7 @@ import { IncidentCategory } from '../incident-categories/entities/incident-categ
 import { PermissionName } from '../permissions/enums/permission-name.enum.js';
 import { Report } from './entities/report.entity.js';
 import { ReportVerificationStatus } from './enums/report-verification-status.enum.js';
+import { ReportAccessPolicy } from './report-access.policy.js';
 import { ReportsService } from './reports.service.js';
 
 const USER = { id: '550e8400-e29b-41d4-a716-446655440001', roleId: 'role-id' };
@@ -40,7 +41,9 @@ describe('ReportsService', () => {
   const getAuthorizationContext = vi.fn();
   const service = new ReportsService(
     { transaction, query } as unknown as DataSource,
-    { getAuthorizationContext } as unknown as AuthorizationService,
+    new ReportAccessPolicy({
+      getAuthorizationContext,
+    } as unknown as AuthorizationService),
   );
 
   beforeEach(() => {

@@ -97,7 +97,10 @@ describe('Swagger Documentation (e2e)', () => {
     }
   }
 
-  function getOperation(path: string, method: 'get' | 'post'): OperationObject {
+  function getOperation(
+    path: string,
+    method: 'get' | 'post' | 'patch',
+  ): OperationObject {
     const operation = document.paths[path]?.[method];
 
     if (!operation) {
@@ -773,6 +776,100 @@ describe('Swagger Documentation (e2e)', () => {
           getSchema('IncidentCategoryResponseDto').properties ?? {},
         ).sort(),
       ).toEqual(['description', 'id', 'name']);
+    });
+  });
+
+  describe('Report management and evidence contracts', () => {
+    it('documents bounded report pagination and strict updates', () => {
+      const list = getOperation('/api/v1/reports', 'get');
+      const detail = getOperation('/api/v1/reports/{id}', 'get');
+      const update = getOperation('/api/v1/reports/{id}', 'patch');
+
+      for (const operation of [list, detail, update]) {
+        expect(operation.security).toContainEqual({ 'access-token': [] });
+        expect(operation.responses).toHaveProperty('429');
+      }
+      expect(list.parameters).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'page',
+            schema: expect.objectContaining({
+              minimum: 1,
+              maximum: 100,
+              default: 1,
+            }),
+          }),
+          expect.objectContaining({
+            name: 'limit',
+            schema: expect.objectContaining({
+              type: 'integer',
+              minimum: 1,
+              maximum: 100,
+              default: 20,
+            }),
+          }),
+        ]),
+      );
+      expect(getSchema('PaginatedReportsResponseDto').required).toEqual([
+        'items',
+        'page',
+        'limit',
+        'total',
+        'totalPages',
+      ]);
+      expect(detail.responses).toHaveProperty('404');
+      expect(update.responses).toHaveProperty('409');
+      const body = getSchema('UpdateReportRequestDoc');
+      expect(body).toMatchObject({
+        additionalProperties: false,
+        minProperties: 1,
+      });
+      expect(body.anyOf).toHaveLength(2);
+      expect(Object.keys(body.properties ?? {}).sort()).toEqual([
+        'categoryId',
+        'description',
+        'latitude',
+        'longitude',
+      ]);
+    });
+
+    it('documents single-file multipart input and private binary retrieval', () => {
+      const list = getOperation('/api/v1/reports/{id}/evidences', 'get');
+      const upload = getOperation('/api/v1/reports/{id}/evidences', 'post');
+      const image = getOperation(
+        '/api/v1/reports/{id}/evidences/{evidenceId}',
+        'get',
+      );
+
+      for (const operation of [list, upload, image]) {
+        expect(operation.security).toContainEqual({ 'access-token': [] });
+        expect(operation.responses).toHaveProperty('404');
+        expect(operation.responses).toHaveProperty('429');
+      }
+      expect(upload.requestBody).toMatchObject({
+        required: true,
+        content: {
+          'multipart/form-data': {
+            schema: {
+              additionalProperties: false,
+              required: ['file'],
+              properties: { file: { type: 'string', format: 'binary' } },
+            },
+          },
+        },
+      });
+      for (const status of ['409', '413', '415'])
+        expect(upload.responses).toHaveProperty(status);
+      expect(image.responses['200']).toMatchObject({
+        content: {
+          'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+          'image/png': { schema: { type: 'string', format: 'binary' } },
+          'image/webp': { schema: { type: 'string', format: 'binary' } },
+        },
+      });
+      expect(
+        Object.keys(getSchema('EvidenceResponseDto').properties ?? {}).sort(),
+      ).toEqual(['createdAt', 'fileSize', 'id', 'mimeType', 'reportId']);
     });
   });
 

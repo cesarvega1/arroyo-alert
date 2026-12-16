@@ -12,6 +12,7 @@ import { RegisterRequestDoc } from '../../modules/auth/docs/register-request.doc
 
 import { LoginRequestDoc } from '../../modules/auth/docs/login-request.doc.js';
 import { CreateReportRequestDoc } from '../../modules/reports/docs/create-report-request.doc.js';
+import { UpdateReportRequestDoc } from '../../modules/reports/docs/update-report-request.doc.js';
 
 import { REFRESH_TOKEN_COOKIE } from '../../modules/auth/constants/auth-cookie.constant.js';
 
@@ -20,6 +21,7 @@ export function applyStrictRequestSchemas(document: OpenAPIObject): void {
     RegisterRequestDoc.name,
     LoginRequestDoc.name,
     CreateReportRequestDoc.name,
+    UpdateReportRequestDoc.name,
   ];
 
   for (const schemaName of strictSchemas) {
@@ -30,6 +32,17 @@ export function applyStrictRequestSchemas(document: OpenAPIObject): void {
     }
 
     schema.additionalProperties = false;
+    if (schemaName === UpdateReportRequestDoc.name) {
+      schema.minProperties = 1;
+      schema.anyOf = [
+        { required: ['latitude', 'longitude'] },
+        {
+          not: {
+            anyOf: [{ required: ['latitude'] }, { required: ['longitude'] }],
+          },
+        },
+      ];
+    }
   }
 }
 
@@ -67,6 +80,7 @@ export function setupSwagger(app: INestApplication): void {
     .addTag('Authentication', 'Authentication and session management')
     .addTag('Incident Categories', 'Active categories for citizen reports')
     .addTag('Reports', 'Report creation and authorized nearby search')
+    .addTag('Report Evidence', 'Private photographic report evidence')
     .build();
 
   const document = SwaggerModule.createDocument(app, swaggerConfig);

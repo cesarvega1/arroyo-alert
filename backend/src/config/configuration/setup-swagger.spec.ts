@@ -59,6 +59,7 @@ describe('Swagger Configuration', () => {
             type: 'object',
             properties: { categoryId: { type: 'string', format: 'uuid' } },
           },
+          UpdateReportRequestDoc: { type: 'object' },
 
           UserResponseDoc: {
             type: 'object',

@@ -3,6 +3,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { ReportSeverity } from '../enums/report-severity.enum.js';
 import { ReportVerificationStatus } from '../enums/report-verification-status.enum.js';
 import { MAX_LATITUDE, MAX_LONGITUDE } from './create-report.dto.js';
+import type { Report } from '../entities/report.entity.js';
 
 export class ReportResponseDto {
   @ApiProperty({ format: 'uuid' })
@@ -61,6 +62,23 @@ export class NearbyReportResponseDto extends ReportResponseDto {
   distanceMeters!: number;
 }
 
+export class PaginatedReportsResponseDto {
+  @ApiProperty({ type: [ReportResponseDto] })
+  items!: ReportResponseDto[];
+
+  @ApiProperty({ example: 1, minimum: 1 })
+  page!: number;
+
+  @ApiProperty({ example: 20, minimum: 1, maximum: 100 })
+  limit!: number;
+
+  @ApiProperty({ example: 30, minimum: 0 })
+  total!: number;
+
+  @ApiProperty({ example: 2, minimum: 0 })
+  totalPages!: number;
+}
+
 export type ReportResponseData = Omit<
   ReportResponseDto,
   'createdAt' | 'updatedAt'
@@ -84,4 +102,9 @@ export function toReportResponse(
     createdAt: report.createdAt.toISOString(),
     updatedAt: report.updatedAt.toISOString(),
   };
+}
+
+export function toStoredReportResponse(report: Report): ReportResponseDto {
+  const [longitude, latitude] = report.location.coordinates;
+  return toReportResponse(report, { latitude, longitude });
 }
