@@ -38,9 +38,12 @@ import {
 import type { EvidenceResponseDto } from '../src/modules/reports/evidence/evidence-response.dto.js';
 import { EVIDENCE_STORAGE } from '../src/modules/reports/evidence/evidence-storage.js';
 import type { EvidenceStorage } from '../src/modules/reports/evidence/evidence-storage.js';
+import { EvidenceImageService } from '../src/modules/reports/evidence/evidence-image.service.js';
+import { ReportEvidenceService } from '../src/modules/reports/evidence/report-evidence.service.js';
 import { Role } from '../src/modules/roles/entities/role.entity.js';
 import { RoleName } from '../src/modules/roles/enums/role-name.enum.js';
 import { User } from '../src/modules/users/entities/user.entity.js';
+import { deferred } from './helpers/deferred.js';
 
 const REPORTS = '/api/v1/reports';
 const CATEGORY_IDS = [randomUUID(), randomUUID(), randomUUID()];
@@ -685,6 +688,7 @@ describe('Report management and evidence (e2e)', () => {
 
     it('enforces the total byte budget for a chunked multipart request', async () => {
       const stored = await report();
+      const process = vi.spyOn(app.get(EvidenceImageService), 'process');
       const address = server.address();
       if (!address || typeof address === 'string')
         throw new Error('Expected a listening test server');
@@ -720,6 +724,90 @@ describe('Report management and evidence (e2e)', () => {
         },
       );
       expect(status).toBe(413);
+      expect(process.mock.calls.length).toBe(0);
+      await expect(
+        data.manager.countBy(ReportEvidence, { reportId: stored.id }),
+      ).resolves.toBe(0);
+    });
+
+    it('rejects a malformed multipart body and leaves the parser available without decoding the file', async () => {
+      const stored = await report();
+      const process = vi.spyOn(app.get(EvidenceImageService), 'process');
+      const path = `${REPORTS}/${stored.id}/evidences`;
+      await request(server)
+        .post(path)
+        .set('Authorization', `Bearer ${tokens.owner}`)
+        .set('Content-Type', 'multipart/form-data; boundary=malformed-fixture')
+        .send(
+          '--malformed-fixture\r\nContent-Disposition: form-data; name="file"; filename="fixture.png"\r\nContent-Type: image/png\r\n\r\n',
+        )
+        .expect(400);
+      expect(process.mock.calls.length).toBe(0);
+      await upload(stored.id).expect(201);
+    });
+
+    it('does not store evidence after the client disconnects during image processing', async () => {
+      const stored = await report();
+      const address = server.address();
+      if (!address || typeof address === 'string')
+        throw new Error('Expected a listening test server');
+      const processing = deferred<void>();
+      const resume = deferred<void>();
+      const completed = deferred<void>();
+      const disconnected = deferred<void>();
+      vi.spyOn(app.get(EvidenceImageService), 'process').mockImplementationOnce(
+        async () => {
+          processing.resolve();
+          await resume.promise;
+          return { buffer: images.png, mimeType: 'image/png' };
+        },
+      );
+      const evidence = app.get(ReportEvidenceService);
+      const persist = evidence.upload.bind(evidence);
+      vi.spyOn(evidence, 'upload').mockImplementationOnce(async (...args) => {
+        try {
+          return await persist(...args);
+        } finally {
+          completed.resolve();
+        }
+      });
+      const store = vi.spyOn(storage, 'store');
+      server.once('request', (_request, response) =>
+        response.once('close', () => disconnected.resolve()),
+      );
+      const boundary = 'evidence-disconnect-fixture';
+      const body = Buffer.concat([
+        Buffer.from(
+          `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="fixture.png"\r\nContent-Type: image/png\r\n\r\n`,
+        ),
+        images.png,
+        Buffer.from(`\r\n--${boundary}--\r\n`),
+      ]);
+      const client = httpRequest({
+        hostname: '127.0.0.1',
+        port: address.port,
+        method: 'POST',
+        path: `${REPORTS}/${stored.id}/evidences`,
+        headers: {
+          authorization: `Bearer ${tokens.owner}`,
+          'content-type': `multipart/form-data; boundary=${boundary}`,
+          'content-length': body.length,
+        },
+      });
+      client.once('error', () => {
+        /* The test closes this connection deliberately. */
+      });
+      client.end(body);
+      try {
+        await processing.promise;
+        client.destroy();
+        await disconnected.promise;
+      } finally {
+        resume.resolve();
+        client.destroy();
+      }
+      await completed.promise;
+      expect(store.mock.calls.length).toBe(0);
       await expect(
         data.manager.countBy(ReportEvidence, { reportId: stored.id }),
       ).resolves.toBe(0);

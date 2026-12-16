@@ -214,6 +214,59 @@ describe('Swagger Documentation (e2e)', () => {
         paths.some((path) => path.includes('/testing/authorization')),
       ).toBe(false);
     });
+
+    it('documents exactly the 16 functional operations with the expected access scheme', () => {
+      const token = [{ 'access-token': [] }];
+      const cookie = [{ 'refresh-cookie': [] }];
+      const expected = [
+        ['/api/v1', 'get', []],
+        ['/api/v1/health', 'get', []],
+        ['/api/v1/auth/register', 'post', []],
+        ['/api/v1/auth/login', 'post', []],
+        ['/api/v1/auth/refresh', 'post', cookie],
+        ['/api/v1/auth/logout', 'post', []],
+        ['/api/v1/auth/me', 'get', token],
+        ['/api/v1/incident-categories', 'get', token],
+        ['/api/v1/reports', 'get', token],
+        ['/api/v1/reports', 'post', token],
+        ['/api/v1/reports/nearby', 'get', token],
+        ['/api/v1/reports/{id}', 'get', token],
+        ['/api/v1/reports/{id}', 'patch', token],
+        ['/api/v1/reports/{id}/evidences', 'get', token],
+        ['/api/v1/reports/{id}/evidences', 'post', token],
+        ['/api/v1/reports/{id}/evidences/{evidenceId}', 'get', token],
+      ] as const;
+      const methods = [
+        'get',
+        'put',
+        'post',
+        'delete',
+        'options',
+        'head',
+        'patch',
+        'trace',
+      ] as const;
+      const actual = Object.entries(document.paths).flatMap(
+        ([path, operations]) =>
+          methods
+            .filter((method) => operations?.[method])
+            .map((method) => `${method} ${path}`),
+      );
+
+      expect(actual.sort()).toEqual(
+        expected.map(([path, method]) => `${method} ${path}`).sort(),
+      );
+      for (const [path, method, security] of expected) {
+        const operation = getOperation(path, method);
+        expect(operation.summary).toBeTruthy();
+        expect(operation.security ?? []).toEqual(security);
+        expect(
+          Object.keys(operation.responses).some((status) =>
+            /^2\d{2}$/.test(status),
+          ),
+        ).toBe(true);
+      }
+    });
   });
 
   describe('Security schemes', () => {

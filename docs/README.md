@@ -38,6 +38,11 @@ of the project.
 
 - [Testing Strategy](testing/testing-strategy.md)
 
+## Engineering Reports
+
+- [Sprint 01 — Authentication and Security](sprints/sprint-01/ARROYO-ALERT-Sprint-01-Report.pdf)
+- [Sprint 02 — Citizen Reports and Geolocation](sprints/sprint-02/ARROYO-ALERT-Sprint-02-Report.pdf)
+
 ## DevOps
 
 - [CI/CD Strategy](devops/ci-cd.md)
@@ -78,8 +83,9 @@ The initial project foundation includes:
 - Automated testing.
 - Continuous integration.
 
-Business functionality will be introduced
-during the upcoming development sprints.
+The backend implements authentication, role and permission checks, and citizen
+report creation, management, nearby search, and private photographic evidence.
+Incident management and moderation are planned for later sprints.
 
 ## Important Notice
 

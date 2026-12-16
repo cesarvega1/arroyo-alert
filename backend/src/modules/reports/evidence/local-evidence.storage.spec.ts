@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
+  chmod,
+  link,
   mkdir,
   mkdtemp,
   readFile,
@@ -34,7 +36,7 @@ describe('LocalEvidenceStorage', () => {
   });
 
   afterEach(async () => {
-    await storage.onModuleDestroy();
+    await storage.onApplicationShutdown();
     await rm(directory, { recursive: true, force: true });
   });
 
@@ -80,9 +82,47 @@ describe('LocalEvidenceStorage', () => {
     const key = randomUUID();
     await storage.store(key, fixture);
     await expect(readdir(directory)).resolves.toEqual([]);
-    await storage.onModuleDestroy();
+    await storage.onApplicationShutdown();
     await expect(storage.retrieve(key)).rejects.toMatchObject({
       code: 'ENOENT',
     });
+  });
+
+  it('rejects hard links even when the name is a valid storage UUID', async () => {
+    const root = join(directory, 'evidence');
+    const outside = join(directory, 'original');
+    const key = randomUUID();
+    await mkdir(root, { mode: 0o700 });
+    await writeFile(outside, 'private fixture');
+    await link(outside, join(root, key));
+    await expect(storage.retrieve(key)).resolves.toBeNull();
+    await expect(storage.store(key, fixture)).rejects.toMatchObject({
+      code: 'EEXIST',
+    });
+    await expect(readFile(outside, 'utf8')).resolves.toBe('private fixture');
+  });
+
+  it('retries initializing the private directory after a transient setup failure', async () => {
+    const root = join(directory, 'evidence');
+    await writeFile(root, 'not a directory');
+    const key = randomUUID();
+    await expect(storage.store(key, fixture)).rejects.toMatchObject({
+      code: 'EEXIST',
+    });
+    await rm(root);
+    await expect(storage.store(key, fixture)).resolves.toBeUndefined();
+    await expect(readFile(join(root, key))).resolves.toEqual(fixture.buffer);
+  });
+
+  it('fails closed after the storage directory loses its private permissions', async () => {
+    const key = randomUUID();
+    await storage.store(key, fixture);
+    await chmod(join(directory, 'evidence'), 0o755);
+    await expect(storage.retrieve(key)).rejects.toThrow(
+      'outside the private storage directory',
+    );
+    await expect(readFile(join(directory, 'evidence', key))).resolves.toEqual(
+      fixture.buffer,
+    );
   });
 });

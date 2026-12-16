@@ -50,9 +50,13 @@ export class ReportEvidenceService {
     user: ReportCaller,
     reportId: string,
     file: EvidenceUpload | undefined,
+    signal?: AbortSignal,
   ): Promise<EvidenceResponseDto> {
-    const image = await this.images.process(file);
+    signal?.throwIfAborted();
+    const image = await this.images.process(file, signal);
+    signal?.throwIfAborted();
     await this.access.assertCanUpdate(user);
+    signal?.throwIfAborted();
     const storageKey = randomUUID();
     const id = randomUUID();
     try {
@@ -67,10 +71,13 @@ export class ReportEvidenceService {
 
     let attemptedCommit = false;
     try {
+      signal?.throwIfAborted();
       const evidence = await this.dataSource.transaction(
         'READ COMMITTED',
         async (manager) => {
+          signal?.throwIfAborted();
           await this.access.findEditable(manager, reportId, user.id, true);
+          signal?.throwIfAborted();
           const count = await manager.countBy(ReportEvidence, { reportId });
           if (count >= MAX_EVIDENCES_PER_REPORT) {
             throw new ConflictException(
@@ -78,6 +85,7 @@ export class ReportEvidenceService {
             );
           }
 
+          signal?.throwIfAborted();
           const stored = await manager.save(ReportEvidence, {
             id,
             reportId,
@@ -85,6 +93,7 @@ export class ReportEvidenceService {
             mimeType: image.mimeType,
             fileSize: String(image.buffer.length),
           });
+          signal?.throwIfAborted();
           attemptedCommit = true;
           return stored;
         },

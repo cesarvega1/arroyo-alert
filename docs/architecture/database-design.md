@@ -362,6 +362,11 @@ same transaction as insertion. The Postgres and filesystem writes have
 separate lifecycles and use compensating file cleanup and operational
 reconciliation. See [Private Evidence Storage](backend-architecture.md#private-evidence-storage).
 
+Cancellation after the file write but before the transaction callback returns
+rolls back metadata and triggers file cleanup. If commit has already started,
+a follow-up read may confirm the inserted record. An unknown commit outcome
+retains the file for later reconciliation to avoid deleting committed evidence.
+
 ### 6.9 incidents
 
 Represents consolidated events associated with

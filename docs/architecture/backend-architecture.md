@@ -157,9 +157,9 @@ required by the complexity of the module.
 | Module | Responsibility | Status |
 |---|---|---|
 | Health | Application and database health | Implemented |
-| Auth | Authentication and token management | Planned |
-| Users | User management | Planned |
-| Roles | Role and permission management | Planned |
+| Auth | Registration, authentication, session rotation, and global access guards | Implemented |
+| Users | Account persistence, credentials, and authenticated profile lookup | Implemented |
+| Roles and permissions | Granular permission catalog, role assignments, and access evaluation | Implemented |
 | Reports | Citizen report creation, listing, editing, and nearby search | Implemented |
 | Incident Categories | Active category catalog and seed data | Implemented |
 | Incidents | Validated incident management | Planned |
@@ -181,15 +181,25 @@ ownership before returning rows or totals. Report updates and uploads require
 write rule as citizens. Public map visibility and the report-to-incident
 relationship are deferred.
 
+Authentication resolves the active user for each protected request. Report
+permissions are evaluated against the database at request time. Evidence upload
+checks them before parsing and again after image processing. Writes lock the
+report to protect ownership and `PENDING` state through the mutation.
+Permission changes after the final permission lookup apply to subsequent
+checks and requests. They do not roll back an authorized transaction that has
+already reached commit.
+
 ### Private Evidence Storage
 
 `ReportEvidenceService` uses the injected `EvidenceStorage` interface for
 exclusive storage, authorized stream access, and removal. `LocalEvidenceStorage`
 uses UUID-only keys, private directory and file permissions on POSIX, exclusive
-file creation, and canonical path checks. Read operations reject symlinks and
-non-regular files. The upload parser uses Nest's Express multipart interceptor
-with file, field, and part limits. The outer interceptor also counts request
-bytes, including chunked requests, and limits simultaneous uploads. Image
+file creation, and canonical path checks. Read operations reject symlinks,
+hard links, non-regular files and entries replaced between lookup and open.
+The upload parser uses Nest's Express multipart interceptor with file, field,
+and part limits. The upload interceptor counts request bytes, including chunked
+requests, and owns the concurrency slot until the parser, request body, and
+any started processing settle. Image
 handling uses sharp 0.35.6 with libvips, bounded decoding, orientation, and
 metadata-stripping re-encoding. [Nest multipart upload](https://docs.nestjs.com/techniques/file-upload) · [sharp image output](https://sharp.pixelplumbing.com/api-output/#tobuffer)
 
@@ -202,6 +212,14 @@ crash can leave an unreferenced file. Reconciliation should compare persisted
 keys with storage after a grace period and quarantine unreferenced files before
 removal. Operators should also track missing files and back up metadata and
 objects together.
+
+An interrupted request cannot move from parsing into image processing or from
+completed processing into persistence. An already running native decode must
+settle and retains its slot. Cancellation during a file write is compensated
+once the write settles. Cancellation observed before the database callback
+returns rolls back metadata. Once commit starts, the existing reconciliation
+rules apply. Graceful application shutdown rejects new uploads and drains active
+work before test storage is removed. [Node.js HTTP lifecycle](https://nodejs.org/api/http.html#class-httpincomingmessage)
 
 Production deployment still needs isolated image processing, malware scanning,
 storage quotas and backups, distributed throttling, and trustworthy proxy and
@@ -271,6 +289,11 @@ Base path:
 |---|---|---|
 | GET | /api/v1 | API information |
 | GET | /api/v1/health | Application and database health |
+| POST | /api/v1/auth/register | Register a citizen |
+| POST | /api/v1/auth/login | Start an authenticated session |
+| POST | /api/v1/auth/refresh | Rotate the refresh token and issue a new access token |
+| POST | /api/v1/auth/logout | Clear the cookie and revoke its session when present |
+| GET | /api/v1/auth/me | Retrieve the authenticated profile |
 | GET | /api/v1/incident-categories | List active incident categories |
 | POST | /api/v1/reports | Create an owned report with a location |
 | GET | /api/v1/reports | List and filter readable reports |
