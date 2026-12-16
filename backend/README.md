@@ -32,7 +32,15 @@ Create the local environment files using the provided templates:
 - `.env.example` → `.env`
 - `.env.test.example` → `.env.test`
 
-Configure the database credentials according to the infrastructure configuration.
+Match the backend connection settings to the corresponding service in `infrastructure/.env`.
+
+| Backend file | Password source in `infrastructure/.env` |
+|---|---|
+| `backend/.env` | `DB_PASSWORD` for the development database |
+| `backend/.env.test` | `TEST_DB_PASSWORD` for the isolated testing database |
+
+Set `DB_PASSWORD` in each backend file. Match its `DB_USER`, `DB_NAME`, and
+`DB_PORT` to the same service.
 
 Generate a JWT access secret with 64 random bytes encoded as hexadecimal:
 
@@ -127,6 +135,10 @@ Default API URL:
 ```text
 http://localhost:3000/api/v1
 ```
+
+If startup reports PostgreSQL authentication error `28P01`, check the server
+and the password in `backend/.env` using the
+[database authentication troubleshooting guide](../docs/development/getting-started.md#postgresql-authentication-failed).
 
 ## API Endpoints
 
