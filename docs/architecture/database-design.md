@@ -17,12 +17,9 @@ The database architecture is designed to support:
 - Community alerts.
 - Activity and security audit logs.
 
-This document describes the proposed database model
-for the MVP.
-
-Business entities have not yet been implemented.
-The final schema will be defined through versioned
-TypeORM migrations.
+This document describes the MVP database model. The security tables,
+incident categories, citizen reports, and report evidence metadata are
+implemented through versioned TypeORM migrations.
 
 ## 2. Database Technologies
 
@@ -65,8 +62,8 @@ Production infrastructure will be defined separately.
 
 ## 5. Entity Relationship Diagram
 
-The following diagram represents the proposed
-logical database model.
+The diagram shows the full MVP model. The optional `reports.incident_id`
+column, foreign key, and index are deferred to Sprint 03.
 
 ```mermaid
 erDiagram
@@ -294,7 +291,7 @@ with different sessions.
 Stores configurable categories of reports
 and incidents.
 
-Initial proposed categories:
+Initial categories:
 
 - STRONG_CURRENT
 - FLOODING
@@ -303,8 +300,10 @@ Initial proposed categories:
 - DRAINAGE_BLOCKAGE
 - OTHER
 
-Categories are stored in a dedicated table to
-support future administrative configuration.
+Categories have a generated UUID, a unique `varchar(100)` name, an optional
+description, and a required `is_active` flag that defaults to `true`. The seed
+inserts missing names in a transaction and keeps existing UUIDs, descriptions,
+and activation settings. Deactivate a category to retain its report history.
 
 ### 6.7 reports
 
@@ -318,15 +317,32 @@ A report contains:
 - Geographic location.
 - Verification status.
 - Severity level.
-- Optional associated incident.
 - Creation and update timestamps.
 
-A report represents citizen-submitted information
-and must not automatically be considered a
-verified incident.
+Verification is required and defaults to `PENDING`. Severity is nullable without
+a default. `NULL` represents an unassessed report. Independent `CHECK`
+constraints enforce the allowed values for each field. The creation and update
+timestamps use `timestamptz`.
 
-The incident_id field may be null until the report
-is associated with an incident.
+Report creation checks the active category and saves the report in one
+`READ COMMITTED` transaction. PostgreSQL holds a `FOR SHARE` lock on the
+category until the transaction ends. A deactivation that holds the row lock
+first is observed by the active category check. If report creation acquires the
+lock first, the deactivation waits and the report retains its category history.
+[PostgreSQL row-level locks](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS)
+
+Editing and evidence creation acquire a `FOR UPDATE` lock on the report and
+check its owner and `PENDING` state inside the transaction. Editing locks the
+report before taking a shared lock on a replacement active category. Report
+creation only locks the category. Listing combines authorized ownership and
+filter predicates with offset pagination and orders by `created_at DESC, id
+DESC`. One `REPEATABLE READ` snapshot covers both page and count queries. The
+existing category, owner, verification, and creation indexes support this API.
+Severity filtering can require a scan of the other qualifying rows. The page
+cap bounds skip work, and separate API requests can observe different snapshots.
+
+Sprint 03 will add `incident_id` as an optional relationship when the incident
+table is available.
 
 ### 6.8 report_evidences
 
@@ -337,11 +353,19 @@ Supported evidence may include:
 - Photographs.
 - Additional supported media types.
 
-The database stores file metadata and storage
-references rather than large binary files.
+Each evidence record requires a report, a storage key, a MIME type, a
+non-negative `bigint` file size in bytes, and a `timestamptz` creation timestamp.
+TypeORM returns the file size as a decimal string to preserve 64-bit precision.
+Each UUID storage key refers to one re-encoded private image. The five-file
+ceiling is enforced by counting evidence under the locked parent report in the
+same transaction as insertion. The Postgres and filesystem writes have
+separate lifecycles and use compensating file cleanup and operational
+reconciliation. See [Private Evidence Storage](backend-architecture.md#private-evidence-storage).
 
-The storage provider will be selected during
-evidence management implementation.
+Cancellation after the file write but before the transaction callback returns
+rolls back metadata and triggers file cleanup. If commit has already started,
+a follow-up read may confirm the inserted record. An unknown commit outcome
+retains the file for later reconciliation to avoid deleting committed evidence.
 
 ### 6.9 incidents
 
@@ -430,10 +454,10 @@ events or events without an identified user.
 Audit metadata must not include passwords, tokens
 or unnecessary sensitive personal information.
 
-## 7. Proposed Enumerations
+## 7. Enumerations
 
-The final enumeration values will be confirmed
-when implementing the corresponding modules.
+Report verification and severity are implemented. The other enumerations will
+be confirmed as their modules are implemented.
 
 ### Report Verification Status
 
@@ -504,21 +528,21 @@ represent independent concepts.
 Foreign key deletion behavior must be defined
 explicitly in database migrations.
 
-Historical incident, moderation and audit records
-must not be removed through uncontrolled cascades.
+The `reports.user_id` and `reports.category_id` foreign keys use `ON DELETE
+RESTRICT` to preserve report history. The `report_evidences.report_id` foreign
+key uses `ON DELETE CASCADE` so an explicit report deletion removes its evidence
+metadata. That cascade affects database rows only.
 
 ## 9. Geospatial Data Management
 
 PostGIS enables geographic data storage and
 location-based queries.
 
-Report and incident locations will use:
+Report locations use `geography(Point, 4326)`. Incident locations will use the
+same type.
 
-`geography(Point, 4326)`
-
-SRID 4326 represents the WGS 84 coordinate system.
-
-Geographic points use longitude followed by latitude.
+SRID 4326 represents WGS 84. TypeORM maps report locations to GeoJSON `Point`
+values with `[longitude, latitude]` coordinate order.
 
 Example:
 
@@ -532,8 +556,7 @@ SELECT ST_SetSRID(
 This example represents an illustrative geographic
 point in Barranquilla.
 
-The application must validate geographic coordinates
-before storing them.
+Report creation validates finite numeric coordinates before persistence.
 
 Valid longitude range:
 
@@ -545,31 +568,42 @@ Valid latitude range:
 
 ## 10. Spatial Queries
 
-PostGIS will support:
+Nearby search binds longitude, latitude, radius, limit, and the owner UUID when
+scoped to a single owner. The origin is a WGS 84 point cast to `geography`.
+`ST_DWithin` filters on the indexed geography column and `ST_Distance` computes
+geodesic distances in meters. Distance and report UUID determine the result
+order. PostgreSQL applies the owner predicate before sorting and limiting the
+result set. [PostGIS ST_DWithin documentation](https://postgis.net/docs/ST_DWithin.html)
 
-- Nearby report searches.
-- Geographic incident grouping.
-- Distance calculations.
-- Location-based alert filtering.
-- Map visualization queries.
-
-Example of a radius search:
+Representative SQL for an owner-scoped radius search follows.
 
 ```sql
-SELECT id, description
-FROM reports
-WHERE ST_DWithin(
-    location,
-    ST_SetSRID(
-        ST_MakePoint(-74.7813, 10.9685),
-        4326
-    )::geography,
-    1000
-);
+SELECT report.id, ST_Distance(report.location, origin.location) AS distance_meters
+FROM reports AS report
+CROSS JOIN (
+  SELECT ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography AS location
+) AS origin
+WHERE ST_DWithin(report.location, origin.location, $3)
+  AND report.user_id = $5::uuid
+ORDER BY distance_meters, report.id
+LIMIT $4;
 ```
 
-This query finds reports within approximately
-1,000 meters of the specified geographic point.
+### Execution plan evidence
+
+`EXPLAIN (ANALYZE, BUFFERS)` on PostgreSQL 16 and PostGIS 3.7.0 used a sequential
+scan on the empty migrated test table for both query scopes. With the same
+application SQL and a temporary table containing 25,030 synthetic rows, the
+planner selected the `IDX_reports_location` GiST index for both scopes. The
+index applied a bounding-box condition, followed by the exact `ST_DWithin`
+test. The staff query returned 30 rows. The owner-scoped query returned 15 and
+removed 15 through the owner filter before distance sorting. Sequential, index,
+and bitmap scans were enabled throughout. The validation transaction rolled
+back the temporary table and fixtures.
+
+Planner choices depend on table size, spatial distribution, and radius
+selectivity. With dense matches, the query still computes and sorts exact
+distances for qualifying rows before applying the result limit.
 
 Geographic proximity alone does not establish
 that two reports describe the same incident.
@@ -588,7 +622,7 @@ The initial indexing strategy includes:
 | reports | location | GiST |
 | reports | user_id | B-tree |
 | reports | category_id | B-tree |
-| reports | incident_id | B-tree |
+| reports | incident_id | B-tree, deferred to Sprint 03 |
 | reports | verification_status | B-tree |
 | reports | created_at | B-tree |
 | incidents | location | GiST |
@@ -603,7 +637,7 @@ The initial indexing strategy includes:
 Example of a spatial index:
 
 ```sql
-CREATE INDEX idx_reports_location
+CREATE INDEX "IDX_reports_location"
 ON reports
 USING GIST (location);
 ```
@@ -683,8 +717,14 @@ The initial implemented migration is:
 
 `1795890080624-EnablePostGIS.ts`
 
-This migration ensures that the PostGIS extension
-is available.
+This migration ensures that the PostGIS extension is available.
+
+`1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
+and `report_evidences` with their indexes and constraints. It uses the existing
+PostGIS and `uuid-ossp` extensions. Its down migration drops those three tables
+in dependency order and preserves the earlier schema and extensions. Reverting
+the migration discards the rows in those tables, so rollback validation uses
+the isolated testing database before seeding it.
 
 Executed migrations are tracked through:
 
@@ -735,16 +775,18 @@ must not be considered a complete backup strategy.
 - Environment validation.
 - Migration system.
 - Initial PostGIS migration.
+- Security entities and refresh token persistence.
+- Incident category catalog and seed.
+- Citizen report and evidence metadata entities with geographic indexing.
+- Scoped report listing, pending owner edits, and private evidence uploads.
 - Database health check.
 - Database integration testing.
 
 ### Planned
 
-- User and authorization entities.
-- Authentication and refresh token persistence.
-- Report and incident entities.
-- Geographic indexes.
-- Evidence management.
+- Public map visibility.
+- Incident entities and the optional report-to-incident relationship.
+- Cloud evidence storage and production scanning.
 - AI analysis persistence.
 - Moderation history.
 - Community alert persistence.

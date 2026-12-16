@@ -32,7 +32,15 @@ Create the local environment files using the provided templates:
 - `.env.example` → `.env`
 - `.env.test.example` → `.env.test`
 
-Configure the database credentials according to the infrastructure configuration.
+Match the backend connection settings to the corresponding service in `infrastructure/.env`.
+
+| Backend file | Password source in `infrastructure/.env` |
+|---|---|
+| `backend/.env` | `DB_PASSWORD` for the development database |
+| `backend/.env.test` | `TEST_DB_PASSWORD` for the isolated testing database |
+
+Set `DB_PASSWORD` in each backend file. Match its `DB_USER`, `DB_NAME`, and
+`DB_PORT` to the same service.
 
 Generate a JWT access secret with 64 random bytes encoded as hexadecimal:
 
@@ -94,19 +102,26 @@ The refresh token session tracking migration introduces:
 - Session family indexes.
 - A partial unique index preventing multiple non-revoked tokens within the same family.
 
+`1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
+and `report_evidences`. Report management and evidence uploads use this schema.
+
 ## Database Seeders
 
-Initialize roles and permissions:
+Apply migrations before seeding. The development seed command initializes
+roles, permissions, and the six initial incident categories.
 
 ```bash
 npm run seed
 ```
 
-Initialize the testing database:
+Use the isolated testing database to run the same seeders for tests.
 
 ```bash
 npm run seed:test
 ```
+
+The category seed can be rerun safely. It inserts missing categories and
+preserves existing category UUIDs, descriptions, and activation settings.
 
 ## Running the Application
 
@@ -120,6 +135,10 @@ Default API URL:
 http://localhost:3000/api/v1
 ```
 
+If startup reports PostgreSQL authentication error `28P01`, check the server
+and the password in `backend/.env` using the
+[database authentication troubleshooting guide](../docs/development/getting-started.md#postgresql-authentication-failed).
+
 ## API Endpoints
 
 | Method | Endpoint | Description |
@@ -130,8 +149,183 @@ http://localhost:3000/api/v1
 | POST | /api/v1/auth/login | User authentication |
 | POST | /api/v1/auth/refresh | Session renewal |
 | POST | /api/v1/auth/logout | Session revocation |
+| GET | /api/v1/incident-categories | Active incident category catalog |
+| POST | /api/v1/reports | Create a citizen report |
+| GET | /api/v1/reports | Filter and paginate readable reports |
+| GET | /api/v1/reports/nearby | Find reports within an authorized geographic scope |
+| GET | /api/v1/reports/:id | Read one report |
+| PATCH | /api/v1/reports/:id | Edit one owned pending report |
+| POST | /api/v1/reports/:id/evidences | Attach an image to an owned pending report |
+| GET | /api/v1/reports/:id/evidences | List evidence metadata for a readable report |
+| GET | /api/v1/reports/:id/evidences/:evidenceId | Stream one authorized image |
 
 The health endpoint returns HTTP 200 when PostgreSQL is available and HTTP 503 when the database health query fails.
+
+### Citizen Reports and Geolocation
+
+All report, category and evidence endpoints require a valid JWT access token in the `Authorization`
+header. The category catalog and report creation require `reports.create`.
+
+`GET /api/v1/incident-categories` returns active categories, ordered by name and
+then ID. A category has an `id`, `name`, and nullable `description`.
+
+```json
+[
+  {
+    "id": "550e8400-e29b-41d4-a716-446655440001",
+    "name": "STRONG_CURRENT",
+    "description": "Fast-moving water that may sweep away people or vehicles."
+  }
+]
+```
+
+`POST /api/v1/reports` accepts an active category UUID, a description of 10 to
+1,000 characters after trimming, and finite JSON numbers for latitude and
+longitude. Latitude ranges from -90 to 90 and longitude from -180 to 180. The
+body must contain exactly the four documented fields.
+
+```json
+{
+  "categoryId": "550e8400-e29b-41d4-a716-446655440001",
+  "description": "Strong water current covering the street.",
+  "latitude": 10.9685,
+  "longitude": -74.7813
+}
+```
+
+The server assigns the authenticated user as owner. A successful request
+returns `201 Created` with status `PENDING` and an unassessed severity (`null`).
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440002",
+  "categoryId": "550e8400-e29b-41d4-a716-446655440001",
+  "description": "Strong water current covering the street.",
+  "latitude": 10.9685,
+  "longitude": -74.7813,
+  "verificationStatus": "PENDING",
+  "severity": null,
+  "createdAt": "2026-12-16T12:00:00.000Z",
+  "updatedAt": "2026-12-16T12:00:00.000Z"
+}
+```
+
+`GET /api/v1/reports/nearby?latitude=10.9685&longitude=-74.7813&radiusMeters=1000&limit=50`
+returns `200 OK` with an array of the same report fields plus `distanceMeters`
+for each hit. For example, the report at the query origin has
+`"distanceMeters": 0`. An empty search returns `[]`. Results are ordered by
+ascending distance and then report ID. The query accepts each parameter once
+in decimal notation, with the same coordinate ranges as report creation.
+
+| Query parameter | Required | Bounds and default |
+|---|---|---|
+| `latitude` | Yes | -90 to 90 |
+| `longitude` | Yes | -180 to 180 |
+| `radiusMeters` | No | Greater than 0 and at most 10,000, default 1,000 |
+| `limit` | No | Integer from 1 to 100, default 50 |
+
+| Report reading permissions | Report visibility |
+|---|---|
+| `reports.read` and `reports.moderate` | Cross-owner reads, including reports awaiting review |
+| `reports.read` or `reports.read_own` without the above combination | Reports owned by the authenticated caller |
+| Neither read permission | HTTP 403 |
+
+Private report and evidence responses use `Cache-Control: no-store`. Report responses include exact
+coordinates for the authorized scope and omit owner identifiers and account
+data. Public map visibility is planned for a later task.
+
+| HTTP status | Condition |
+|---|---|
+| `400` | Invalid UUID, request body, query, multipart fields or malformed image |
+| `401` | Missing, invalid, or expired access token |
+| `403` | Missing permission for the requested endpoint |
+| `404` | Report or evidence is missing or outside the caller's scope, or the selected category is unavailable |
+| `409` | Report is ineligible for editing or has reached its evidence limit |
+| `413` | Multipart request, input file or processed file exceeds its size limit |
+| `415` | Unsupported multipart or image media type, or image format mismatch |
+| `429` | Request rate or concurrent upload limit exceeded |
+| `500` | Database operation unavailable, with a generic response |
+
+Swagger describes these contracts at `/api/v1/docs` in development and testing.
+
+### Report Listing and Editing
+
+`GET /api/v1/reports?page=1&limit=20&verificationStatus=PENDING` returns
+`items`, `page`, `limit`, `total`, and `totalPages`. `categoryId` (UUID),
+`verificationStatus`, and `severity` are optional filters combined with AND.
+Severity accepts `LOW`, `MEDIUM`, `HIGH`, or `CRITICAL`. The default page is 1
+and the default limit is 20. Both accept integer strings from 1 to 100. Items
+are ordered by `createdAt` descending, then `id` descending. The visibility
+predicate applies to both the page and the count. Offset pagination is bounded
+to 9,900 skipped rows and can shift when reports are inserted or updated
+between requests.
+
+`GET /api/v1/reports/:id` validates a UUID and returns the same report fields as
+creation. Both a missing report and one outside the caller's scope return the
+same `404` response.
+
+`PATCH /api/v1/reports/:id` requires `reports.update_own`, report ownership, and
+`PENDING` status. Send one or more of `description`, `categoryId`, `latitude`,
+and `longitude`. Send both coordinates together. Description and coordinate
+bounds match creation. A different category must be active. The report row is
+locked through commit so ownership and verification state stay consistent with
+the edit. A readable report owned by someone else still returns `404` on edit.
+
+```json
+{
+  "description": "The current has reached the nearby houses.",
+  "latitude": 10.9686,
+  "longitude": -74.7814
+}
+```
+
+### Private Evidence Uploads
+
+`POST /api/v1/reports/:id/evidences` accepts exactly one `file` field in
+`multipart/form-data` and returns `201`. Uploaders need `reports.update_own`,
+ownership, and a pending report. JPEG, PNG, and WebP are accepted. The input
+and processed file limits are 5 MiB each. The multipart envelope can use up to
+64 KiB beyond that. Each report can hold five images. Maximum dimensions are
+4,096 pixels per side and 12 million total pixels. The service checks the
+signature and decoded format against the declared MIME type, applies image
+orientation and re-encodes a single still image. Detected multi-frame images
+are rejected. Re-encoding strips metadata including EXIF and GPS.
+
+Upload authorization precedes multipart parsing and is refreshed after image
+processing. Disconnection cancels the next processing or persistence step.
+An in-flight decoder or filesystem operation retains its upload slot until it
+settles. If cancellation occurs during storage or before metadata commit, the
+service compensates the file write. An interrupted commit remains subject to
+reconciliation.
+
+`GET /api/v1/reports/:id/evidences` returns metadata in ascending creation order
+with `id`, `reportId`, `mimeType`, `fileSize` (a decimal byte string), and
+`createdAt`. `GET /api/v1/reports/:id/evidences/:evidenceId` streams the
+authorized image with the stored `Content-Type`, `nosniff`, and private
+`no-store` caching. Ownership scope applies to both routes, and the download
+identifier must belong to the requested report. Missing files return `404`.
+
+Set `REPORT_EVIDENCE_STORAGE_ROOT` to an absolute private directory when
+overriding the default `uploads/report-evidence` under the backend directory.
+On POSIX, use a directory accessible only to the backend account. Keep it and
+its parent directories outside static asset directories and writable only by
+trusted operators. Place an override outside the repository or under an ignored
+directory. Tests always allocate and clean their own OS temporary
+directory and ignore the development override at runtime.
+
+| Report operation | Requests per account per minute |
+|---|---|
+| Create or update | 30 per endpoint |
+| Nearby search | 90 |
+| Report listing, detail, evidence listing or download | 60 per endpoint |
+| Upload evidence | 12, with up to 4 active uploads per application process |
+
+The tighter write and upload limits bound database writes and image processing.
+Read limits cap spatial query and streaming work while supporting interactive
+use. These limits use the existing Nest throttler with per-process state and
+leave the authentication endpoints' existing limits intact. See the
+[storage architecture](../docs/architecture/backend-architecture.md#private-evidence-storage)
+for reconciliation, operational requirements, and cloud migration.
 
 ## Authentication
 
@@ -335,7 +529,8 @@ Previously issued access tokens remain valid until their expiration after logout
 
 Immediate JWT invalidation is not implemented in the current authentication flow.
 
-Authentication and authorization guards are managed in subsequent development tasks.
+Global authentication and authorization guards protect the current API.
+Report access also applies the resource-level ownership and review-state policy.
 
 The session tracking migration must be reviewed before applying it to an existing database containing legacy refresh token records.
 
@@ -508,8 +703,8 @@ tokens are never included in the authentication context.
 - Public routes do not perform optional authentication.
 - Existing access tokens may remain valid until expiration
   after logout, provided the user remains active.
-- Role-based and permission-based authorization will be
-  implemented in AA-018.
+- Role-based and permission-based authorization is implemented by the global
+  guards. Report operations also validate the caller's resource scope.
 
 ### Testing Results
 

@@ -1,3 +1,4 @@
+import { isAbsolute, parse, resolve } from 'node:path';
 import { z } from 'zod';
 
 export const envSchema = z
@@ -21,6 +22,22 @@ export const envSchema = z
     DB_PASSWORD: z.string().min(1),
 
     DB_NAME: z.string().trim().min(1),
+
+    REPORT_EVIDENCE_STORAGE_ROOT: z
+      .string()
+      .trim()
+      .refine(
+        (value) => {
+          const directory = resolve(value);
+          return (
+            isAbsolute(value) &&
+            directory !== parse(directory).root &&
+            !value.includes('\0')
+          );
+        },
+        { message: 'Evidence storage must be an absolute, non-root directory' },
+      )
+      .optional(),
 
     // JWT configuration
     JWT_ACCESS_SECRET: z.string().regex(/^[a-fA-F0-9]{128}$/, {

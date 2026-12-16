@@ -157,17 +157,79 @@ required by the complexity of the module.
 | Module | Responsibility | Status |
 |---|---|---|
 | Health | Application and database health | Implemented |
-| Auth | Authentication and token management | Planned |
-| Users | User management | Planned |
-| Roles | Role and permission management | Planned |
-| Reports | Citizen report management | Planned |
-| Categories | Incident categories | Planned |
+| Auth | Registration, authentication, session rotation, and global access guards | Implemented |
+| Users | Account persistence, credentials, and authenticated profile lookup | Implemented |
+| Roles and permissions | Granular permission catalog, role assignments, and access evaluation | Implemented |
+| Reports | Citizen report creation, listing, editing, and nearby search | Implemented |
+| Incident Categories | Active category catalog and seed data | Implemented |
 | Incidents | Validated incident management | Planned |
-| Evidence | Report evidence management | Planned |
+| Evidence | Private image uploads and authenticated local streaming | Implemented |
 | Moderation | Report verification and moderation | Planned |
 | Alerts | Community alerts | Planned |
 | AI | AI service integration | Planned |
 | Audit | Security and activity audit logs | Planned |
+
+`ReportsModule` registers `Report` and `ReportEvidence` with TypeORM.
+`IncidentCategoriesModule` serves the active category catalog. The global
+authentication and permission guards protect the catalog and report creation.
+`ReportAccessPolicy` resolves the caller's permissions through
+`AuthorizationService` for listing, detail, nearby search, updates, and
+evidence. Either report read permission grants access to owned reports. Reading
+across owners requires both `reports.read` and `reports.moderate`. Queries apply
+ownership before returning rows or totals. Report updates and uploads require
+`reports.update_own`, ownership, and `PENDING` status. Moderators use the same
+write rule as citizens. Public map visibility and the report-to-incident
+relationship are deferred.
+
+Authentication resolves the active user for each protected request. Report
+permissions are evaluated against the database at request time. Evidence upload
+checks them before parsing and again after image processing. Writes lock the
+report to protect ownership and `PENDING` state through the mutation.
+Permission changes after the final permission lookup apply to subsequent
+checks and requests. They do not roll back an authorized transaction that has
+already reached commit.
+
+### Private Evidence Storage
+
+`ReportEvidenceService` uses the injected `EvidenceStorage` interface for
+exclusive storage, authorized stream access, and removal. `LocalEvidenceStorage`
+uses UUID-only keys, private directory and file permissions on POSIX, exclusive
+file creation, and canonical path checks. Read operations reject symlinks,
+hard links, non-regular files and entries replaced between lookup and open.
+The upload parser uses Nest's Express multipart interceptor with file, field,
+and part limits. The upload interceptor counts request bytes, including chunked
+requests, and owns the concurrency slot until the parser, request body, and
+any started processing settle. Image
+handling uses sharp 0.35.6 with libvips, bounded decoding, orientation, and
+metadata-stripping re-encoding. [Nest multipart upload](https://docs.nestjs.com/techniques/file-upload) · [sharp image output](https://sharp.pixelplumbing.com/api-output/#tobuffer)
+
+The endpoint checks authorization before parsing. The service validates and
+stores processed bytes before locking the report row. It then rechecks report
+ownership and status, counts existing images under the same lock, and records
+metadata. Database rollback before commit triggers file cleanup. A failed
+cleanup or an uncertain commit logs a generic reconciliation event. A process
+crash can leave an unreferenced file. Reconciliation should compare persisted
+keys with storage after a grace period and quarantine unreferenced files before
+removal. Operators should also track missing files and back up metadata and
+objects together.
+
+An interrupted request cannot move from parsing into image processing or from
+completed processing into persistence. An already running native decode must
+settle and retains its slot. Cancellation during a file write is compensated
+once the write settles. Cancellation observed before the database callback
+returns rolls back metadata. Once commit starts, the existing reconciliation
+rules apply. Graceful application shutdown rejects new uploads and drains active
+work before test storage is removed. [Node.js HTTP lifecycle](https://nodejs.org/api/http.html#class-httpincomingmessage)
+
+Production deployment still needs isolated image processing, malware scanning,
+storage quotas and backups, distributed throttling, and trustworthy proxy and
+request timeout configuration. File validation and re-encoding address format,
+size, and metadata. Malware scanning provides a separate control.
+
+A future object storage provider can implement the same DI contract using
+conditional writes and private objects. Copy and verify existing files under
+their UUID keys before switching providers, preserve MIME and size metadata,
+and keep download authorization at the API boundary throughout the migration.
 
 ## 7. Dependency Injection
 
@@ -210,7 +272,7 @@ Database management rules:
 - Development and testing databases are isolated.
 - Database credentials must not be committed.
 - UUIDs will be used for business entity identifiers.
-- Geographic report locations will use SRID 4326.
+- Report locations use GeoJSON points backed by PostGIS `geography(Point, 4326)`.
 - Date and time values will be managed in UTC.
 
 ## 9. API Design
@@ -227,6 +289,20 @@ Base path:
 |---|---|---|
 | GET | /api/v1 | API information |
 | GET | /api/v1/health | Application and database health |
+| POST | /api/v1/auth/register | Register a citizen |
+| POST | /api/v1/auth/login | Start an authenticated session |
+| POST | /api/v1/auth/refresh | Rotate the refresh token and issue a new access token |
+| POST | /api/v1/auth/logout | Clear the cookie and revoke its session when present |
+| GET | /api/v1/auth/me | Retrieve the authenticated profile |
+| GET | /api/v1/incident-categories | List active incident categories |
+| POST | /api/v1/reports | Create an owned report with a location |
+| GET | /api/v1/reports | List and filter readable reports |
+| GET | /api/v1/reports/nearby | Find reports by distance within the caller's scope |
+| GET | /api/v1/reports/:id | Retrieve a readable report |
+| PATCH | /api/v1/reports/:id | Update an owned pending report |
+| POST | /api/v1/reports/:id/evidences | Attach a private image |
+| GET | /api/v1/reports/:id/evidences | List evidence metadata |
+| GET | /api/v1/reports/:id/evidences/:evidenceId | Stream authorized evidence |
 
 ### HTTP Status Codes
 
@@ -240,10 +316,15 @@ Base path:
 | 403 | Insufficient permissions |
 | 404 | Resource not found |
 | 409 | Resource conflict |
+| 413 | Payload exceeds an upload limit |
+| 415 | Unsupported media type |
+| 429 | Request rate or concurrency limit exceeded |
 | 500 | Internal server error |
 | 503 | Service unavailable |
 
-API documentation through Swagger is planned.
+Swagger documents the API in development and testing. See the
+[backend endpoint contracts](../../backend/README.md#citizen-reports-and-geolocation)
+for request examples, permissions, and error responses.
 
 ## 10. Request Lifecycle
 

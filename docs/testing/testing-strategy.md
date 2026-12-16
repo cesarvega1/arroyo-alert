@@ -179,6 +179,37 @@ Migration testing should verify:
 - Compatibility with existing records.
 - Rollback behavior when applicable.
 
+For the reports migration, verify it is the latest applied migration and the
+three new tables are empty in the isolated testing database. Run
+`npm run migration:revert:test`, confirm that the earlier migrations and
+extensions are still present, then reapply with `npm run migration:run:test`.
+
+AA-022 through AA-024 validation completed with 669 unit tests and 350 E2E
+tests passing, including 17 new entity metadata tests and 20 new database
+integration tests. The integration suite verifies PostGIS coordinate order and
+SRID, constraints and indexes, evidence size precision, deletion policies,
+and category seed idempotency. Each case rolls back its fixtures in the
+isolated testing database. The existing security and security seed suites
+ran in the same sequential E2E pass.
+
+AA-025 and AA-026 validation completed with 729 unit tests and 391 sequential
+E2E tests passing. The reports API tests cover catalog visibility, strict
+validation, ownership and permissions, category deactivation during creation,
+spatial radius and limit bounds, distance ordering, and response privacy.
+Swagger tests verify the new contracts alongside the existing API checks. The
+[database design](../architecture/database-design.md#execution-plan-evidence)
+records the PostGIS plans from the empty test table and a populated temporary
+sample.
+
+AA-027 through AA-029 validation completed with 773 unit tests and 431
+sequential E2E tests passing. Tests use legitimate JPEG, PNG, and WebP fixtures
+to verify decoding, metadata removal, upload limits, authorization, streaming,
+and temporary storage cleanup. PostgreSQL tests cover scoped pagination and
+filters, a concurrent verification transition, parallel uploads at the evidence
+limit, and filesystem compensation after a database failure. The Swagger suite
+verifies the management and evidence contracts. All four existing migrations
+were present in PostgreSQL 16, and TypeORM's schema comparison found zero changes.
+
 ## 10. Test Execution
 
 Run the following commands from the

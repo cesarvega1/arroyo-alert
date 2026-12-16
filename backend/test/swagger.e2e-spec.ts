@@ -97,7 +97,10 @@ describe('Swagger Documentation (e2e)', () => {
     }
   }
 
-  function getOperation(path: string, method: 'get' | 'post'): OperationObject {
+  function getOperation(
+    path: string,
+    method: 'get' | 'post' | 'patch',
+  ): OperationObject {
     const operation = document.paths[path]?.[method];
 
     if (!operation) {
@@ -210,6 +213,59 @@ describe('Swagger Documentation (e2e)', () => {
       expect(
         paths.some((path) => path.includes('/testing/authorization')),
       ).toBe(false);
+    });
+
+    it('documents exactly the 16 functional operations with the expected access scheme', () => {
+      const token = [{ 'access-token': [] }];
+      const cookie = [{ 'refresh-cookie': [] }];
+      const expected = [
+        ['/api/v1', 'get', []],
+        ['/api/v1/health', 'get', []],
+        ['/api/v1/auth/register', 'post', []],
+        ['/api/v1/auth/login', 'post', []],
+        ['/api/v1/auth/refresh', 'post', cookie],
+        ['/api/v1/auth/logout', 'post', []],
+        ['/api/v1/auth/me', 'get', token],
+        ['/api/v1/incident-categories', 'get', token],
+        ['/api/v1/reports', 'get', token],
+        ['/api/v1/reports', 'post', token],
+        ['/api/v1/reports/nearby', 'get', token],
+        ['/api/v1/reports/{id}', 'get', token],
+        ['/api/v1/reports/{id}', 'patch', token],
+        ['/api/v1/reports/{id}/evidences', 'get', token],
+        ['/api/v1/reports/{id}/evidences', 'post', token],
+        ['/api/v1/reports/{id}/evidences/{evidenceId}', 'get', token],
+      ] as const;
+      const methods = [
+        'get',
+        'put',
+        'post',
+        'delete',
+        'options',
+        'head',
+        'patch',
+        'trace',
+      ] as const;
+      const actual = Object.entries(document.paths).flatMap(
+        ([path, operations]) =>
+          methods
+            .filter((method) => operations?.[method])
+            .map((method) => `${method} ${path}`),
+      );
+
+      expect(actual.sort()).toEqual(
+        expected.map(([path, method]) => `${method} ${path}`).sort(),
+      );
+      for (const [path, method, security] of expected) {
+        const operation = getOperation(path, method);
+        expect(operation.summary).toBeTruthy();
+        expect(operation.security ?? []).toEqual(security);
+        expect(
+          Object.keys(operation.responses).some((status) =>
+            /^2\d{2}$/.test(status),
+          ),
+        ).toBe(true);
+      }
     });
   });
 
@@ -678,6 +734,195 @@ describe('Swagger Documentation (e2e)', () => {
       expect(schemas).not.toContain('JwtConfig');
 
       expect(schemas).not.toContain('DatabaseConfig');
+    });
+  });
+
+  describe('Report and category contracts', () => {
+    it('documents protected catalog, creation and nearby endpoints with HTTP errors', () => {
+      const catalog = getOperation('/api/v1/incident-categories', 'get');
+      const creation = getOperation('/api/v1/reports', 'post');
+      const nearby = getOperation('/api/v1/reports/nearby', 'get');
+
+      for (const operation of [catalog, creation, nearby]) {
+        expect(operation.security).toContainEqual({ 'access-token': [] });
+        expect(operation.responses).toHaveProperty('401');
+        expect(operation.responses).toHaveProperty('403');
+        expect(operation.responses).toHaveProperty('500');
+      }
+      expect(catalog.responses).toHaveProperty('200');
+      expect(creation.responses).toHaveProperty('201');
+      expect(creation.responses).toHaveProperty('400');
+      expect(creation.responses).toHaveProperty('404');
+      expect(nearby.responses).toHaveProperty('200');
+      expect(nearby.responses).toHaveProperty('400');
+    });
+
+    it('documents strict report body bounds, nearby query limits and safe response fields', () => {
+      expect(getSchema('CreateReportRequestDoc')).toMatchObject({
+        additionalProperties: false,
+        required: ['categoryId', 'description', 'latitude', 'longitude'],
+        properties: {
+          categoryId: { format: 'uuid' },
+          description: { minLength: 10, maxLength: 1000 },
+          latitude: { type: 'number', minimum: -90, maximum: 90 },
+          longitude: { type: 'number', minimum: -180, maximum: 180 },
+        },
+      });
+      const nearby = getOperation('/api/v1/reports/nearby', 'get');
+      expect(nearby.parameters).toHaveLength(4);
+      const parameters = Object.fromEntries(
+        (nearby.parameters ?? []).flatMap((parameter) =>
+          'name' in parameter ? [[parameter.name, parameter]] : [],
+        ),
+      );
+      expect(parameters).toMatchObject({
+        latitude: {
+          in: 'query',
+          required: true,
+          schema: { minimum: -90, maximum: 90 },
+        },
+        longitude: {
+          in: 'query',
+          required: true,
+          schema: { minimum: -180, maximum: 180 },
+        },
+        radiusMeters: {
+          in: 'query',
+          required: false,
+          schema: {
+            minimum: 0,
+            exclusiveMinimum: true,
+            maximum: 10000,
+            default: 1000,
+          },
+        },
+        limit: {
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        },
+      });
+      const report = getSchema('ReportResponseDto');
+      expect(Object.keys(report.properties ?? {}).sort()).toEqual([
+        'categoryId',
+        'createdAt',
+        'description',
+        'id',
+        'latitude',
+        'longitude',
+        'severity',
+        'updatedAt',
+        'verificationStatus',
+      ]);
+      expect(report.properties?.severity).toMatchObject({
+        nullable: true,
+        enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', null],
+      });
+      expect(report.properties?.verificationStatus).toMatchObject({
+        enum: ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED'],
+      });
+      expect(
+        getSchema('NearbyReportResponseDto').properties?.distanceMeters,
+      ).toMatchObject({ type: 'number', minimum: 0 });
+      expect(
+        Object.keys(
+          getSchema('IncidentCategoryResponseDto').properties ?? {},
+        ).sort(),
+      ).toEqual(['description', 'id', 'name']);
+    });
+  });
+
+  describe('Report management and evidence contracts', () => {
+    it('documents bounded report pagination and strict updates', () => {
+      const list = getOperation('/api/v1/reports', 'get');
+      const detail = getOperation('/api/v1/reports/{id}', 'get');
+      const update = getOperation('/api/v1/reports/{id}', 'patch');
+
+      for (const operation of [list, detail, update]) {
+        expect(operation.security).toContainEqual({ 'access-token': [] });
+        expect(operation.responses).toHaveProperty('429');
+      }
+      expect(list.parameters).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            name: 'page',
+            schema: expect.objectContaining({
+              minimum: 1,
+              maximum: 100,
+              default: 1,
+            }),
+          }),
+          expect.objectContaining({
+            name: 'limit',
+            schema: expect.objectContaining({
+              type: 'integer',
+              minimum: 1,
+              maximum: 100,
+              default: 20,
+            }),
+          }),
+        ]),
+      );
+      expect(getSchema('PaginatedReportsResponseDto').required).toEqual([
+        'items',
+        'page',
+        'limit',
+        'total',
+        'totalPages',
+      ]);
+      expect(detail.responses).toHaveProperty('404');
+      expect(update.responses).toHaveProperty('409');
+      const body = getSchema('UpdateReportRequestDoc');
+      expect(body).toMatchObject({
+        additionalProperties: false,
+        minProperties: 1,
+      });
+      expect(body.anyOf).toHaveLength(2);
+      expect(Object.keys(body.properties ?? {}).sort()).toEqual([
+        'categoryId',
+        'description',
+        'latitude',
+        'longitude',
+      ]);
+    });
+
+    it('documents single-file multipart input and private binary retrieval', () => {
+      const list = getOperation('/api/v1/reports/{id}/evidences', 'get');
+      const upload = getOperation('/api/v1/reports/{id}/evidences', 'post');
+      const image = getOperation(
+        '/api/v1/reports/{id}/evidences/{evidenceId}',
+        'get',
+      );
+
+      for (const operation of [list, upload, image]) {
+        expect(operation.security).toContainEqual({ 'access-token': [] });
+        expect(operation.responses).toHaveProperty('404');
+        expect(operation.responses).toHaveProperty('429');
+      }
+      expect(upload.requestBody).toMatchObject({
+        required: true,
+        content: {
+          'multipart/form-data': {
+            schema: {
+              additionalProperties: false,
+              required: ['file'],
+              properties: { file: { type: 'string', format: 'binary' } },
+            },
+          },
+        },
+      });
+      for (const status of ['409', '413', '415'])
+        expect(upload.responses).toHaveProperty(status);
+      expect(image.responses['200']).toMatchObject({
+        content: {
+          'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+          'image/png': { schema: { type: 'string', format: 'binary' } },
+          'image/webp': { schema: { type: 'string', format: 'binary' } },
+        },
+      });
+      expect(
+        Object.keys(getSchema('EvidenceResponseDto').properties ?? {}).sort(),
+      ).toEqual(['createdAt', 'fileSize', 'id', 'mimeType', 'reportId']);
     });
   });
 

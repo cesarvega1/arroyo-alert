@@ -55,6 +55,12 @@ describe('Swagger Configuration', () => {
             },
           },
 
+          CreateReportRequestDoc: {
+            type: 'object',
+            properties: { categoryId: { type: 'string', format: 'uuid' } },
+          },
+          UpdateReportRequestDoc: { type: 'object' },
+
           UserResponseDoc: {
             type: 'object',
           },
@@ -125,6 +131,18 @@ describe('Swagger Configuration', () => {
             type: 'string',
           },
         },
+      });
+    });
+
+    it('should disallow additional report creation properties', () => {
+      const document = createDocument();
+
+      applyStrictRequestSchemas(document);
+
+      expect(
+        document.components?.schemas?.CreateReportRequestDoc,
+      ).toMatchObject({
+        additionalProperties: false,
       });
     });
 
