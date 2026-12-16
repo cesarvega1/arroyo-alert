@@ -4,12 +4,12 @@ import {
   Header,
   Param,
   Post,
+  Req,
   StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -26,14 +26,12 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator.js';
 import type { AuthenticatedUser } from '../../auth/interfaces/authenticated-user.interface.js';
 import { parseReportIdentifier } from '../dto/manage-report.dto.js';
 import { ReportThrottle } from '../report-throttle.decorator.js';
-import {
-  EVIDENCE_IMAGE_MIME,
-  MAX_EVIDENCE_BYTES,
-} from './evidence.constants.js';
+import { EVIDENCE_IMAGE_MIME } from './evidence.constants.js';
 import type { EvidenceUpload } from './evidence-image.service.js';
 import { EvidenceResponseDto } from './evidence-response.dto.js';
 import { EvidenceUploadGuard } from './evidence-upload.guard.js';
 import { EvidenceUploadInterceptor } from './evidence-upload.interceptor.js';
+import type { EvidenceUploadRequest } from './evidence-upload.interceptor.js';
 import { ReportEvidenceService } from './report-evidence.service.js';
 
 @ApiTags('Report Evidence')
@@ -110,27 +108,28 @@ export class ReportEvidenceController {
     description: 'Unsupported or mismatched image or multipart media type.',
     type: HttpErrorDoc,
   })
+  @ApiResponse({
+    status: 503,
+    description: 'Evidence uploads are shutting down.',
+    type: HttpErrorDoc,
+  })
   @Header('Cache-Control', 'private, no-store')
   @ReportThrottle(12)
   @UseGuards(EvidenceUploadGuard)
-  @UseInterceptors(
-    EvidenceUploadInterceptor,
-    FileInterceptor('file', {
-      limits: {
-        fileSize: MAX_EVIDENCE_BYTES + 1,
-        files: 1,
-        fields: 0,
-        parts: 2,
-      },
-    }),
-  )
+  @UseInterceptors(EvidenceUploadInterceptor)
   @Post()
   upload(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
     @UploadedFile() file: EvidenceUpload | undefined,
+    @Req() request: EvidenceUploadRequest,
   ): Promise<EvidenceResponseDto> {
-    return this.evidence.upload(user, parseReportIdentifier(id), file);
+    return this.evidence.upload(
+      user,
+      parseReportIdentifier(id),
+      file,
+      request.evidenceSignal,
+    );
   }
 
   @ApiOperation({ summary: 'List evidence metadata for a readable report' })

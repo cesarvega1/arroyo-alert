@@ -9,7 +9,10 @@ import { Report } from './entities/report.entity.js';
 import { EvidenceImageService } from './evidence/evidence-image.service.js';
 import { EVIDENCE_STORAGE } from './evidence/evidence-storage.js';
 import { EvidenceUploadGuard } from './evidence/evidence-upload.guard.js';
-import { EvidenceUploadInterceptor } from './evidence/evidence-upload.interceptor.js';
+import {
+  EvidenceMultipartParser,
+  EvidenceUploadInterceptor,
+} from './evidence/evidence-upload.interceptor.js';
 import { LocalEvidenceStorage } from './evidence/local-evidence.storage.js';
 import { ReportEvidenceController } from './evidence/report-evidence.controller.js';
 import { ReportEvidenceService } from './evidence/report-evidence.service.js';
@@ -27,6 +30,7 @@ import { ReportsService } from './reports.service.js';
     EvidenceImageService,
     EvidenceUploadGuard,
     EvidenceUploadInterceptor,
+    EvidenceMultipartParser,
     {
       provide: EVIDENCE_STORAGE,
       inject: [ConfigService],

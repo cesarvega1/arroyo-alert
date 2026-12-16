@@ -1,4 +1,8 @@
-import { InternalServerErrorException, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common';
 import type { DataSource, EntityManager } from 'typeorm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -94,5 +98,58 @@ describe('ReportEvidenceService file compensation', () => {
     expect(log).toHaveBeenCalledWith(
       'Evidence commit could not be confirmed; reconciliation is required',
     );
+  });
+
+  it('compensates a finished file write when the request was cancelled during storage', async () => {
+    const cancellation = new AbortController();
+    const cause = new BadRequestException('Evidence upload was interrupted');
+    store.mockImplementationOnce(async () => {
+      cancellation.abort(cause);
+    });
+
+    await expect(
+      service.upload(user, reportId, undefined, cancellation.signal),
+    ).rejects.toBe(cause);
+    expect(transaction).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith(store.mock.calls[0][0]);
+  });
+
+  it('rejects inside the transaction and compensates if cancellation happened during insertion', async () => {
+    const cancellation = new AbortController();
+    const cause = new BadRequestException('Evidence upload was interrupted');
+    manager.save.mockImplementationOnce(async (_entity, values) => {
+      cancellation.abort(cause);
+      return { ...values, createdAt: new Date(0) } as ReportEvidence;
+    });
+
+    await expect(
+      service.upload(user, reportId, undefined, cancellation.signal),
+    ).rejects.toBe(cause);
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(manager.findOneBy).not.toHaveBeenCalled();
+    expect(remove).toHaveBeenCalledWith(store.mock.calls[0][0]);
+  });
+
+  it('preserves bytes and returns recorded metadata when a failed commit acknowledgement can be reconciled', async () => {
+    transaction.mockImplementationOnce(
+      async (
+        _isolation: string,
+        callback: (manager: EntityManager) => Promise<unknown>,
+      ) => {
+        manager.findOneBy.mockResolvedValueOnce(
+          await callback(manager as unknown as EntityManager),
+        );
+        throw new Error('Acknowledgement lost');
+      },
+    );
+
+    await expect(
+      service.upload(user, reportId, undefined),
+    ).resolves.toMatchObject({
+      reportId,
+      fileSize: String(image.buffer.length),
+      mimeType: image.mimeType,
+    });
+    expect(remove).not.toHaveBeenCalled();
   });
 });

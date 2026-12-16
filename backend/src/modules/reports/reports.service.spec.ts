@@ -1,10 +1,11 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import type { DataSource } from 'typeorm';
+import type { DataSource, EntityManager } from 'typeorm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthorizationService } from '../auth/services/authorization.service.js';
@@ -26,6 +27,7 @@ const SEARCH = { latitude: '10.9685', longitude: '-74.7813' };
 const STORED = {
   id: 'report-id',
   ...REPORT,
+  location: { type: 'Point', coordinates: [REPORT.longitude, REPORT.latitude] },
   userId: USER.id,
   verificationStatus: ReportVerificationStatus.PENDING,
   severity: null,
@@ -36,11 +38,23 @@ const STORED = {
 describe('ReportsService', () => {
   const findOne = vi.fn();
   const save = vi.fn();
+  const findOneBy = vi.fn();
+  const findOneByOrFail = vi.fn();
+  const findAndCount = vi.fn();
+  const update = vi.fn();
+  const manager = {
+    findOne,
+    save,
+    findOneBy,
+    findOneByOrFail,
+    findAndCount,
+    update,
+  };
   const transaction = vi.fn();
   const query = vi.fn();
   const getAuthorizationContext = vi.fn();
   const service = new ReportsService(
-    { transaction, query } as unknown as DataSource,
+    { manager, transaction, query } as unknown as DataSource,
     new ReportAccessPolicy({
       getAuthorizationContext,
     } as unknown as AuthorizationService),
@@ -51,11 +65,8 @@ describe('ReportsService', () => {
     transaction.mockImplementation(
       async (
         _isolation: string,
-        work: (manager: {
-          findOne: typeof findOne;
-          save: typeof save;
-        }) => Promise<unknown>,
-      ) => work({ findOne, save }),
+        work: (adapter: EntityManager) => Promise<unknown>,
+      ) => work(manager as unknown as EntityManager),
     );
     findOne.mockResolvedValue({ id: REPORT.categoryId });
     save.mockResolvedValue(STORED);
@@ -63,6 +74,9 @@ describe('ReportsService', () => {
       permissions: [PermissionName.REPORTS_READ_OWN],
     });
     query.mockResolvedValue([{ ...STORED, distanceMeters: 12 }]);
+    findAndCount.mockResolvedValue([[STORED], 21]);
+    findOneBy.mockResolvedValue(STORED);
+    findOneByOrFail.mockResolvedValue(STORED);
   });
 
   it('locks the active category and persists server-controlled ownership and status', async () => {
@@ -194,6 +208,156 @@ describe('ReportsService', () => {
     await expect(service.findNearby(USER, SEARCH)).rejects.toMatchObject({
       name: InternalServerErrorException.name,
       message: 'Nearby reports are currently unavailable',
+    });
+  });
+
+  it('uses one scoped snapshot for listing and counts with a stable secondary order', async () => {
+    const page = await service.findAll(USER, {
+      page: '2',
+      categoryId: REPORT.categoryId,
+      severity: 'HIGH',
+    });
+    expect(transaction).toHaveBeenCalledWith(
+      'REPEATABLE READ',
+      expect.any(Function),
+    );
+    expect(findAndCount).toHaveBeenCalledWith(Report, {
+      where: {
+        userId: USER.id,
+        categoryId: REPORT.categoryId,
+        severity: 'HIGH',
+      },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      skip: 20,
+      take: 20,
+    });
+    expect(page).toMatchObject({
+      page: 2,
+      limit: 20,
+      total: 21,
+      totalPages: 2,
+    });
+    expect(page.items[0]).toMatchObject({
+      latitude: REPORT.latitude,
+      longitude: REPORT.longitude,
+    });
+    expect(page.items[0]).not.toHaveProperty('userId');
+  });
+
+  it('rejects caller-controlled ownership before fetching a page', async () => {
+    await expect(
+      service.findAll(USER, { userId: 'another-user' }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(findAndCount).not.toHaveBeenCalled();
+  });
+
+  it('queries detail in the ownership scope and maps missing rows to the same response', async () => {
+    await expect(service.findOne(USER, STORED.id)).resolves.toMatchObject({
+      id: STORED.id,
+    });
+    expect(findOneBy).toHaveBeenCalledWith(Report, {
+      id: STORED.id,
+      userId: USER.id,
+    });
+    findOneBy.mockResolvedValueOnce(null);
+    await expect(service.findOne(USER, STORED.id)).rejects.toMatchObject({
+      message: 'Report not found',
+    });
+  });
+
+  describe('owner updates', () => {
+    beforeEach(() => {
+      getAuthorizationContext.mockResolvedValue({
+        permissions: [PermissionName.REPORTS_UPDATE_OWN],
+      });
+      findOne.mockResolvedValue(STORED);
+    });
+
+    it('locks the owned report, then locks only a changed category and patches only editable fields', async () => {
+      const categoryId = '550e8400-e29b-41d4-a716-446655440003';
+      findOne
+        .mockResolvedValueOnce(STORED)
+        .mockResolvedValueOnce({ id: categoryId });
+      await service.update(USER, STORED.id, {
+        categoryId,
+        latitude: 11,
+        longitude: -75,
+      });
+      expect(findOne).toHaveBeenNthCalledWith(
+        1,
+        Report,
+        expect.objectContaining({
+          where: { id: STORED.id, userId: USER.id },
+          lock: { mode: 'pessimistic_write' },
+        }),
+      );
+      expect(findOne).toHaveBeenNthCalledWith(
+        2,
+        IncidentCategory,
+        expect.objectContaining({
+          where: { id: categoryId, isActive: true },
+          lock: { mode: 'pessimistic_read' },
+        }),
+      );
+      expect(update).toHaveBeenCalledWith(
+        Report,
+        { id: STORED.id, userId: USER.id },
+        {
+          categoryId,
+          description: undefined,
+          location: { type: 'Point', coordinates: [-75, 11] },
+        },
+      );
+    });
+
+    it('leaves location, category, and review state untouched on a description-only patch', async () => {
+      await service.update(USER, STORED.id, {
+        description: 'The current is getting stronger.',
+      });
+      expect(findOne).toHaveBeenCalledTimes(1);
+      expect(update).toHaveBeenCalledWith(
+        Report,
+        { id: STORED.id, userId: USER.id },
+        {
+          categoryId: undefined,
+          location: undefined,
+          description: 'The current is getting stronger.',
+        },
+      );
+    });
+
+    it('uses 403 for missing update permission, 404 for absent ownership and 409 for reviewed reports', async () => {
+      getAuthorizationContext.mockResolvedValueOnce({
+        permissions: [PermissionName.REPORTS_MODERATE],
+      });
+      await expect(
+        service.update(USER, STORED.id, { description: REPORT.description }),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.update(USER, STORED.id, { longitude: 20 }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      findOne.mockResolvedValueOnce(null);
+      await expect(
+        service.update(USER, STORED.id, { description: REPORT.description }),
+      ).rejects.toBeInstanceOf(NotFoundException);
+      findOne.mockResolvedValueOnce({
+        ...STORED,
+        verificationStatus: ReportVerificationStatus.REJECTED,
+      });
+      await expect(
+        service.update(USER, STORED.id, { description: REPORT.description }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(update).not.toHaveBeenCalled();
+    });
+
+    it('returns a public error message if persisting the update fails', async () => {
+      update.mockRejectedValueOnce(new Error('private database details'));
+      await expect(
+        service.update(USER, STORED.id, { description: REPORT.description }),
+      ).rejects.toMatchObject({
+        name: InternalServerErrorException.name,
+        message: 'Report update is currently unavailable',
+      });
     });
   });
 });

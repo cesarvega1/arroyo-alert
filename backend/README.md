@@ -291,6 +291,13 @@ signature and decoded format against the declared MIME type, applies image
 orientation and re-encodes a single still image. Detected multi-frame images
 are rejected. Re-encoding strips metadata including EXIF and GPS.
 
+Upload authorization precedes multipart parsing and is refreshed after image
+processing. Disconnection cancels the next processing or persistence step.
+An in-flight decoder or filesystem operation retains its upload slot until it
+settles. If cancellation occurs during storage or before metadata commit, the
+service compensates the file write. An interrupted commit remains subject to
+reconciliation.
+
 `GET /api/v1/reports/:id/evidences` returns metadata in ascending creation order
 with `id`, `reportId`, `mimeType`, `fileSize` (a decimal byte string), and
 `createdAt`. `GET /api/v1/reports/:id/evidences/:evidenceId` streams the
@@ -522,7 +529,8 @@ Previously issued access tokens remain valid until their expiration after logout
 
 Immediate JWT invalidation is not implemented in the current authentication flow.
 
-Authentication and authorization guards are managed in subsequent development tasks.
+Global authentication and authorization guards protect the current API.
+Report access also applies the resource-level ownership and review-state policy.
 
 The session tracking migration must be reviewed before applying it to an existing database containing legacy refresh token records.
 
@@ -695,8 +703,8 @@ tokens are never included in the authentication context.
 - Public routes do not perform optional authentication.
 - Existing access tokens may remain valid until expiration
   after logout, provided the user remains active.
-- Role-based and permission-based authorization will be
-  implemented in AA-018.
+- Role-based and permission-based authorization is implemented by the global
+  guards. Report operations also validate the caller's resource scope.
 
 ### Testing Results
 

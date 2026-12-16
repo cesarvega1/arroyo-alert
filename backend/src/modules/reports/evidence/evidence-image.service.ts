@@ -34,7 +34,11 @@ export interface EvidenceImage {
 
 @Injectable()
 export class EvidenceImageService {
-  async process(file: EvidenceUpload | undefined): Promise<EvidenceImage> {
+  async process(
+    file: EvidenceUpload | undefined,
+    signal?: AbortSignal,
+  ): Promise<EvidenceImage> {
+    signal?.throwIfAborted();
     if (!Buffer.isBuffer(file?.buffer) || !file.buffer.length) {
       throw new BadRequestException('Provide one image in the file field');
     }
@@ -62,6 +66,7 @@ export class EvidenceImageService {
         { cause },
       );
     });
+    signal?.throwIfAborted();
     if (metadata.format !== format) {
       throw new UnsupportedMediaTypeException('Evidence image format mismatch');
     }
@@ -90,6 +95,7 @@ export class EvidenceImageService {
           cause,
         });
       });
+    signal?.throwIfAborted();
     if (data.length > MAX_EVIDENCE_BYTES) {
       throw new PayloadTooLargeException(
         'Processed evidence must be at most 5 MiB',

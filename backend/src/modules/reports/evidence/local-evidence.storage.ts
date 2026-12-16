@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { OnModuleDestroy } from '@nestjs/common';
+import type { OnApplicationShutdown } from '@nestjs/common';
 import { constants } from 'node:fs';
 import {
   lstat,
@@ -23,7 +23,9 @@ function isMissing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
 
-export class LocalEvidenceStorage implements EvidenceStorage, OnModuleDestroy {
+export class LocalEvidenceStorage
+  implements EvidenceStorage, OnApplicationShutdown
+{
   private readonly logger = new Logger(LocalEvidenceStorage.name);
   private root?: Promise<string>;
 
@@ -72,7 +74,12 @@ export class LocalEvidenceStorage implements EvidenceStorage, OnModuleDestroy {
       );
       try {
         const stat = await handle.stat();
-        if (stat.isFile() && stat.nlink === 1) {
+        if (
+          stat.isFile() &&
+          stat.nlink === 1 &&
+          stat.dev === entry.dev &&
+          stat.ino === entry.ino
+        ) {
           return { stream: handle.createReadStream(), size: stat.size };
         }
       } catch (error) {
@@ -96,7 +103,7 @@ export class LocalEvidenceStorage implements EvidenceStorage, OnModuleDestroy {
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  async onApplicationShutdown(): Promise<void> {
     if (this.options.testing && this.root) {
       const ownedRoot = await this.root;
       await rm(ownedRoot, { recursive: true, force: true });
