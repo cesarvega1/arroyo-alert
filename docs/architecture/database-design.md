@@ -17,12 +17,9 @@ The database architecture is designed to support:
 - Community alerts.
 - Activity and security audit logs.
 
-This document describes the proposed database model
-for the MVP.
-
-Business entities have not yet been implemented.
-The final schema will be defined through versioned
-TypeORM migrations.
+This document describes the MVP database model. The security tables,
+incident categories, citizen reports, and report evidence metadata are
+implemented through versioned TypeORM migrations.
 
 ## 2. Database Technologies
 
@@ -65,8 +62,8 @@ Production infrastructure will be defined separately.
 
 ## 5. Entity Relationship Diagram
 
-The following diagram represents the proposed
-logical database model.
+The diagram shows the full MVP model. The optional `reports.incident_id`
+column, foreign key, and index are deferred to Sprint 03.
 
 ```mermaid
 erDiagram
@@ -294,7 +291,7 @@ with different sessions.
 Stores configurable categories of reports
 and incidents.
 
-Initial proposed categories:
+Initial categories:
 
 - STRONG_CURRENT
 - FLOODING
@@ -303,8 +300,10 @@ Initial proposed categories:
 - DRAINAGE_BLOCKAGE
 - OTHER
 
-Categories are stored in a dedicated table to
-support future administrative configuration.
+Categories have a generated UUID, a unique `varchar(100)` name, an optional
+description, and a required `is_active` flag that defaults to `true`. The seed
+inserts missing names in a transaction and keeps existing UUIDs, descriptions,
+and activation settings. Deactivate a category to retain its report history.
 
 ### 6.7 reports
 
@@ -318,15 +317,15 @@ A report contains:
 - Geographic location.
 - Verification status.
 - Severity level.
-- Optional associated incident.
 - Creation and update timestamps.
 
-A report represents citizen-submitted information
-and must not automatically be considered a
-verified incident.
+Verification is required and defaults to `PENDING`. Severity is nullable without
+a default. `NULL` represents an unassessed report. Independent `CHECK`
+constraints enforce the allowed values for each field. The creation and update
+timestamps use `timestamptz`.
 
-The incident_id field may be null until the report
-is associated with an incident.
+Sprint 03 will add `incident_id` as an optional relationship when the incident
+table is available.
 
 ### 6.8 report_evidences
 
@@ -337,11 +336,11 @@ Supported evidence may include:
 - Photographs.
 - Additional supported media types.
 
-The database stores file metadata and storage
-references rather than large binary files.
-
-The storage provider will be selected during
-evidence management implementation.
+Each evidence record requires a report, a storage key, a MIME type, a
+non-negative `bigint` file size in bytes, and a `timestamptz` creation timestamp.
+TypeORM returns the file size as a decimal string to preserve 64-bit precision.
+File uploads, object storage, and media validation are deferred to evidence
+management implementation.
 
 ### 6.9 incidents
 
@@ -430,10 +429,10 @@ events or events without an identified user.
 Audit metadata must not include passwords, tokens
 or unnecessary sensitive personal information.
 
-## 7. Proposed Enumerations
+## 7. Enumerations
 
-The final enumeration values will be confirmed
-when implementing the corresponding modules.
+Report verification and severity are implemented. The other enumerations will
+be confirmed as their modules are implemented.
 
 ### Report Verification Status
 
@@ -504,21 +503,21 @@ represent independent concepts.
 Foreign key deletion behavior must be defined
 explicitly in database migrations.
 
-Historical incident, moderation and audit records
-must not be removed through uncontrolled cascades.
+The `reports.user_id` and `reports.category_id` foreign keys use `ON DELETE
+RESTRICT` to preserve report history. The `report_evidences.report_id` foreign
+key uses `ON DELETE CASCADE` so an explicit report deletion removes its evidence
+metadata. That cascade affects database rows only.
 
 ## 9. Geospatial Data Management
 
 PostGIS enables geographic data storage and
 location-based queries.
 
-Report and incident locations will use:
+Report locations use `geography(Point, 4326)`. Incident locations will use the
+same type.
 
-`geography(Point, 4326)`
-
-SRID 4326 represents the WGS 84 coordinate system.
-
-Geographic points use longitude followed by latitude.
+SRID 4326 represents WGS 84. TypeORM maps report locations to GeoJSON `Point`
+values with `[longitude, latitude]` coordinate order.
 
 Example:
 
@@ -532,8 +531,8 @@ SELECT ST_SetSRID(
 This example represents an illustrative geographic
 point in Barranquilla.
 
-The application must validate geographic coordinates
-before storing them.
+The report creation workflow will validate geographic coordinates before
+persistence.
 
 Valid longitude range:
 
@@ -588,7 +587,7 @@ The initial indexing strategy includes:
 | reports | location | GiST |
 | reports | user_id | B-tree |
 | reports | category_id | B-tree |
-| reports | incident_id | B-tree |
+| reports | incident_id | B-tree, deferred to Sprint 03 |
 | reports | verification_status | B-tree |
 | reports | created_at | B-tree |
 | incidents | location | GiST |
@@ -603,7 +602,7 @@ The initial indexing strategy includes:
 Example of a spatial index:
 
 ```sql
-CREATE INDEX idx_reports_location
+CREATE INDEX "IDX_reports_location"
 ON reports
 USING GIST (location);
 ```
@@ -683,8 +682,14 @@ The initial implemented migration is:
 
 `1795890080624-EnablePostGIS.ts`
 
-This migration ensures that the PostGIS extension
-is available.
+This migration ensures that the PostGIS extension is available.
+
+`1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
+and `report_evidences` with their indexes and constraints. It uses the existing
+PostGIS and `uuid-ossp` extensions. Its down migration drops those three tables
+in dependency order and preserves the earlier schema and extensions. Reverting
+the migration discards the rows in those tables, so rollback validation uses
+the isolated testing database before seeding it.
 
 Executed migrations are tracked through:
 
@@ -735,16 +740,17 @@ must not be considered a complete backup strategy.
 - Environment validation.
 - Migration system.
 - Initial PostGIS migration.
+- Security entities and refresh token persistence.
+- Incident category catalog and seed.
+- Citizen report and evidence metadata entities with geographic indexing.
 - Database health check.
 - Database integration testing.
 
 ### Planned
 
-- User and authorization entities.
-- Authentication and refresh token persistence.
-- Report and incident entities.
-- Geographic indexes.
-- Evidence management.
+- Report services and endpoints, including coordinate validation and search.
+- Incident entities and the optional report-to-incident relationship.
+- Evidence uploads and storage integration.
 - AI analysis persistence.
 - Moderation history.
 - Community alert persistence.

@@ -32,7 +32,15 @@ Create the local environment files using the provided templates:
 - `.env.example` → `.env`
 - `.env.test.example` → `.env.test`
 
-Configure the database credentials according to the infrastructure configuration.
+Match the backend connection settings to the corresponding service in `infrastructure/.env`.
+
+| Backend file | Password source in `infrastructure/.env` |
+|---|---|
+| `backend/.env` | `DB_PASSWORD` for the development database |
+| `backend/.env.test` | `TEST_DB_PASSWORD` for the isolated testing database |
+
+Set `DB_PASSWORD` in each backend file. Match its `DB_USER`, `DB_NAME`, and
+`DB_PORT` to the same service.
 
 Generate a JWT access secret with 64 random bytes encoded as hexadecimal:
 
@@ -94,19 +102,27 @@ The refresh token session tracking migration introduces:
 - Session family indexes.
 - A partial unique index preventing multiple non-revoked tokens within the same family.
 
+`1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
+and `report_evidences`. The tables support report and evidence metadata
+persistence. Report and upload endpoints are planned for later tasks.
+
 ## Database Seeders
 
-Initialize roles and permissions:
+Apply migrations before seeding. The development seed command initializes
+roles, permissions, and the six initial incident categories.
 
 ```bash
 npm run seed
 ```
 
-Initialize the testing database:
+Use the isolated testing database to run the same seeders for tests.
 
 ```bash
 npm run seed:test
 ```
+
+The category seed can be rerun safely. It inserts missing categories and
+preserves existing category UUIDs, descriptions, and activation settings.
 
 ## Running the Application
 
@@ -119,6 +135,10 @@ Default API URL:
 ```text
 http://localhost:3000/api/v1
 ```
+
+If startup reports PostgreSQL authentication error `28P01`, check the server
+and the password in `backend/.env` using the
+[database authentication troubleshooting guide](../docs/development/getting-started.md#postgresql-authentication-failed).
 
 ## API Endpoints
 

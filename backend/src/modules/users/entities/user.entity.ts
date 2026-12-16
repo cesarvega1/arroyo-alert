@@ -13,6 +13,7 @@ import type { Relation } from 'typeorm';
 
 import { Role } from '../../roles/entities/role.entity.js';
 import { RefreshToken } from '../../auth/entities/refresh-token.entity.js';
+import { Report } from '../../reports/entities/report.entity.js';
 
 @Entity('users')
 export class User {
@@ -65,6 +66,9 @@ export class User {
 
   @OneToMany(() => RefreshToken, (refreshToken) => refreshToken.user)
   refreshTokens: Relation<RefreshToken[]>;
+
+  @OneToMany(() => Report, (report) => report.user)
+  reports: Relation<Report[]>;
 
   @CreateDateColumn({
     name: 'created_at',

@@ -160,14 +160,19 @@ required by the complexity of the module.
 | Auth | Authentication and token management | Planned |
 | Users | User management | Planned |
 | Roles | Role and permission management | Planned |
-| Reports | Citizen report management | Planned |
-| Categories | Incident categories | Planned |
+| Reports | Citizen report and evidence metadata persistence | Implemented |
+| Incident Categories | Incident category catalog and seed data | Implemented |
 | Incidents | Validated incident management | Planned |
-| Evidence | Report evidence management | Planned |
+| Evidence | File uploads and storage integration | Planned |
 | Moderation | Report verification and moderation | Planned |
 | Alerts | Community alerts | Planned |
 | AI | AI service integration | Planned |
 | Audit | Security and activity audit logs | Planned |
+
+`ReportsModule` registers `Report` and `ReportEvidence` with TypeORM.
+`IncidentCategoriesModule` owns the category catalog. Report creation,
+geographic search, and evidence uploads will be implemented in later tasks.
+Sprint 03 will add the report-to-incident relationship.
 
 ## 7. Dependency Injection
 
@@ -210,7 +215,7 @@ Database management rules:
 - Development and testing databases are isolated.
 - Database credentials must not be committed.
 - UUIDs will be used for business entity identifiers.
-- Geographic report locations will use SRID 4326.
+- Report locations use GeoJSON points backed by PostGIS `geography(Point, 4326)`.
 - Date and time values will be managed in UTC.
 
 ## 9. API Design

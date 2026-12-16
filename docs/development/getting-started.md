@@ -115,8 +115,10 @@ cp .env.example .env
 cp .env.test.example .env.test
 ```
 
-Configure the database passwords to match the
-credentials defined in infrastructure/.env.
+Set `DB_PASSWORD` in `backend/.env` to the development database password from
+`infrastructure/.env`. For `backend/.env.test`, use `TEST_DB_PASSWORD` from
+`infrastructure/.env` as the value of `DB_PASSWORD`. Use the matching user,
+database name, and port for each environment.
 
 ### Development Environment
 
@@ -279,6 +281,18 @@ docker compose ps
 
 Run Docker Compose commands from the
 infrastructure directory.
+
+### PostgreSQL Authentication Failed
+
+If `npm run start:dev` reports `28P01`, PostgreSQL rejected the backend login.
+
+1. From the repository root, run `docker compose --project-directory infrastructure ps postgres` and check that the development container is healthy.
+2. Check that `backend/.env` targets the development database. Update its `DB_PASSWORD` with the password accepted by the development PostgreSQL role. If `infrastructure/.env` still matches the database, use its `DB_PASSWORD` value.
+3. Restart the backend with `npm run start:dev` from `backend/` and check that `GET /api/v1/health` returns HTTP 200.
+
+Docker applies the initial PostgreSQL password when it initializes an empty
+data directory. For an existing volume, use the role's current password and
+keep the volume in place. [PostgreSQL Docker image configuration](https://hub.docker.com/_/postgres#environment-variables)
 
 ### Port Already in Use
 
