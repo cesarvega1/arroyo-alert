@@ -192,6 +192,15 @@ and category seed idempotency. Each case rolls back its fixtures in the
 isolated testing database. The existing security and security seed suites
 ran in the same sequential E2E pass.
 
+AA-025 and AA-026 validation completed with 729 unit tests and 391 sequential
+E2E tests passing. The reports API tests cover catalog visibility, strict
+validation, ownership and permissions, category deactivation during creation,
+spatial radius and limit bounds, distance ordering, and response privacy.
+Swagger tests verify the new contracts alongside the existing API checks. The
+[database design](../architecture/database-design.md#execution-plan-evidence)
+records the PostGIS plans from the empty test table and a populated temporary
+sample.
+
 ## 10. Test Execution
 
 Run the following commands from the

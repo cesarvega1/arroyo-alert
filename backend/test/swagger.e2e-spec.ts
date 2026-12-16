@@ -681,6 +681,101 @@ describe('Swagger Documentation (e2e)', () => {
     });
   });
 
+  describe('Report and category contracts', () => {
+    it('documents protected catalog, creation and nearby endpoints with HTTP errors', () => {
+      const catalog = getOperation('/api/v1/incident-categories', 'get');
+      const creation = getOperation('/api/v1/reports', 'post');
+      const nearby = getOperation('/api/v1/reports/nearby', 'get');
+
+      for (const operation of [catalog, creation, nearby]) {
+        expect(operation.security).toContainEqual({ 'access-token': [] });
+        expect(operation.responses).toHaveProperty('401');
+        expect(operation.responses).toHaveProperty('403');
+        expect(operation.responses).toHaveProperty('500');
+      }
+      expect(catalog.responses).toHaveProperty('200');
+      expect(creation.responses).toHaveProperty('201');
+      expect(creation.responses).toHaveProperty('400');
+      expect(creation.responses).toHaveProperty('404');
+      expect(nearby.responses).toHaveProperty('200');
+      expect(nearby.responses).toHaveProperty('400');
+    });
+
+    it('documents strict report body bounds, nearby query limits and safe response fields', () => {
+      expect(getSchema('CreateReportRequestDoc')).toMatchObject({
+        additionalProperties: false,
+        required: ['categoryId', 'description', 'latitude', 'longitude'],
+        properties: {
+          categoryId: { format: 'uuid' },
+          description: { minLength: 10, maxLength: 1000 },
+          latitude: { type: 'number', minimum: -90, maximum: 90 },
+          longitude: { type: 'number', minimum: -180, maximum: 180 },
+        },
+      });
+      const nearby = getOperation('/api/v1/reports/nearby', 'get');
+      expect(nearby.parameters).toHaveLength(4);
+      const parameters = Object.fromEntries(
+        (nearby.parameters ?? []).flatMap((parameter) =>
+          'name' in parameter ? [[parameter.name, parameter]] : [],
+        ),
+      );
+      expect(parameters).toMatchObject({
+        latitude: {
+          in: 'query',
+          required: true,
+          schema: { minimum: -90, maximum: 90 },
+        },
+        longitude: {
+          in: 'query',
+          required: true,
+          schema: { minimum: -180, maximum: 180 },
+        },
+        radiusMeters: {
+          in: 'query',
+          required: false,
+          schema: {
+            minimum: 0,
+            exclusiveMinimum: true,
+            maximum: 10000,
+            default: 1000,
+          },
+        },
+        limit: {
+          in: 'query',
+          required: false,
+          schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 },
+        },
+      });
+      const report = getSchema('ReportResponseDto');
+      expect(Object.keys(report.properties ?? {}).sort()).toEqual([
+        'categoryId',
+        'createdAt',
+        'description',
+        'id',
+        'latitude',
+        'longitude',
+        'severity',
+        'updatedAt',
+        'verificationStatus',
+      ]);
+      expect(report.properties?.severity).toMatchObject({
+        nullable: true,
+        enum: ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL', null],
+      });
+      expect(report.properties?.verificationStatus).toMatchObject({
+        enum: ['PENDING', 'UNDER_REVIEW', 'VERIFIED', 'REJECTED'],
+      });
+      expect(
+        getSchema('NearbyReportResponseDto').properties?.distanceMeters,
+      ).toMatchObject({ type: 'number', minimum: 0 });
+      expect(
+        Object.keys(
+          getSchema('IncidentCategoryResponseDto').properties ?? {},
+        ).sort(),
+      ).toEqual(['description', 'id', 'name']);
+    });
+  });
+
   describe('Production documentation security', () => {
     let productionApp: INestApplication<Server>;
 

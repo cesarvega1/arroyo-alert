@@ -103,8 +103,8 @@ The refresh token session tracking migration introduces:
 - A partial unique index preventing multiple non-revoked tokens within the same family.
 
 `1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
-and `report_evidences`. The tables support report and evidence metadata
-persistence. Report and upload endpoints are planned for later tasks.
+and `report_evidences`. The report API uses this schema. Evidence uploads are
+planned for a later task.
 
 ## Database Seeders
 
@@ -150,8 +150,94 @@ and the password in `backend/.env` using the
 | POST | /api/v1/auth/login | User authentication |
 | POST | /api/v1/auth/refresh | Session renewal |
 | POST | /api/v1/auth/logout | Session revocation |
+| GET | /api/v1/incident-categories | Active incident category catalog |
+| POST | /api/v1/reports | Create a citizen report |
+| GET | /api/v1/reports/nearby | Find reports within an authorized geographic scope |
 
 The health endpoint returns HTTP 200 when PostgreSQL is available and HTTP 503 when the database health query fails.
+
+### Citizen Reports and Geolocation
+
+All three endpoints require a valid JWT access token in the `Authorization`
+header. The category catalog and report creation require `reports.create`.
+
+`GET /api/v1/incident-categories` returns active categories, ordered by name and
+then ID. A category has an `id`, `name`, and nullable `description`.
+
+```json
+[
+  {
+    "id": "550e8400-e29b-41d4-a716-446655440001",
+    "name": "STRONG_CURRENT",
+    "description": "Fast-moving water that may sweep away people or vehicles."
+  }
+]
+```
+
+`POST /api/v1/reports` accepts an active category UUID, a description of 10 to
+1,000 characters after trimming, and finite JSON numbers for latitude and
+longitude. Latitude ranges from -90 to 90 and longitude from -180 to 180. The
+body must contain exactly the four documented fields.
+
+```json
+{
+  "categoryId": "550e8400-e29b-41d4-a716-446655440001",
+  "description": "Strong water current covering the street.",
+  "latitude": 10.9685,
+  "longitude": -74.7813
+}
+```
+
+The server assigns the authenticated user as owner. A successful request
+returns `201 Created` with status `PENDING` and an unassessed severity (`null`).
+
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440002",
+  "categoryId": "550e8400-e29b-41d4-a716-446655440001",
+  "description": "Strong water current covering the street.",
+  "latitude": 10.9685,
+  "longitude": -74.7813,
+  "verificationStatus": "PENDING",
+  "severity": null,
+  "createdAt": "2026-12-16T12:00:00.000Z",
+  "updatedAt": "2026-12-16T12:00:00.000Z"
+}
+```
+
+`GET /api/v1/reports/nearby?latitude=10.9685&longitude=-74.7813&radiusMeters=1000&limit=50`
+returns `200 OK` with an array of the same report fields plus `distanceMeters`
+for each hit. For example, the report at the query origin has
+`"distanceMeters": 0`. An empty search returns `[]`. Results are ordered by
+ascending distance and then report ID. The query accepts each parameter once
+in decimal notation, with the same coordinate ranges as report creation.
+
+| Query parameter | Required | Bounds and default |
+|---|---|---|
+| `latitude` | Yes | -90 to 90 |
+| `longitude` | Yes | -180 to 180 |
+| `radiusMeters` | No | Greater than 0 and at most 10,000, default 1,000 |
+| `limit` | No | Integer from 1 to 100, default 50 |
+
+| Nearby permissions | Report visibility |
+|---|---|
+| `reports.read` and `reports.moderate` | All reports in the requested radius, including reports awaiting review |
+| `reports.read` or `reports.read_own` without the above combination | Reports owned by the authenticated caller |
+| Neither read permission | HTTP 403 |
+
+Nearby responses use `Cache-Control: no-store`. Report responses include exact
+coordinates for the authorized scope and omit owner identifiers and account
+data. Public map visibility is planned for a later task.
+
+| HTTP status | Condition |
+|---|---|
+| `400` | Invalid report body or nearby query |
+| `401` | Missing, invalid, or expired access token |
+| `403` | Missing permission for the requested endpoint |
+| `404` | Report creation category is missing or inactive |
+| `500` | Database operation unavailable, with a generic response |
+
+Swagger describes these contracts at `/api/v1/docs` in development and testing.
 
 ## Authentication
 

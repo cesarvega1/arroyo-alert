@@ -324,6 +324,13 @@ a default. `NULL` represents an unassessed report. Independent `CHECK`
 constraints enforce the allowed values for each field. The creation and update
 timestamps use `timestamptz`.
 
+Report creation checks the active category and saves the report in one
+`READ COMMITTED` transaction. PostgreSQL holds a `FOR SHARE` lock on the
+category until the transaction ends. A deactivation that holds the row lock
+first is observed by the active category check. If report creation acquires the
+lock first, the deactivation waits and the report retains its category history.
+[PostgreSQL row-level locks](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS)
+
 Sprint 03 will add `incident_id` as an optional relationship when the incident
 table is available.
 
@@ -531,8 +538,7 @@ SELECT ST_SetSRID(
 This example represents an illustrative geographic
 point in Barranquilla.
 
-The report creation workflow will validate geographic coordinates before
-persistence.
+Report creation validates finite numeric coordinates before persistence.
 
 Valid longitude range:
 
@@ -544,31 +550,42 @@ Valid latitude range:
 
 ## 10. Spatial Queries
 
-PostGIS will support:
+Nearby search binds longitude, latitude, radius, limit, and the owner UUID when
+scoped to a single owner. The origin is a WGS 84 point cast to `geography`.
+`ST_DWithin` filters on the indexed geography column and `ST_Distance` computes
+geodesic distances in meters. Distance and report UUID determine the result
+order. PostgreSQL applies the owner predicate before sorting and limiting the
+result set. [PostGIS ST_DWithin documentation](https://postgis.net/docs/ST_DWithin.html)
 
-- Nearby report searches.
-- Geographic incident grouping.
-- Distance calculations.
-- Location-based alert filtering.
-- Map visualization queries.
-
-Example of a radius search:
+Representative SQL for an owner-scoped radius search follows.
 
 ```sql
-SELECT id, description
-FROM reports
-WHERE ST_DWithin(
-    location,
-    ST_SetSRID(
-        ST_MakePoint(-74.7813, 10.9685),
-        4326
-    )::geography,
-    1000
-);
+SELECT report.id, ST_Distance(report.location, origin.location) AS distance_meters
+FROM reports AS report
+CROSS JOIN (
+  SELECT ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography AS location
+) AS origin
+WHERE ST_DWithin(report.location, origin.location, $3)
+  AND report.user_id = $5::uuid
+ORDER BY distance_meters, report.id
+LIMIT $4;
 ```
 
-This query finds reports within approximately
-1,000 meters of the specified geographic point.
+### Execution plan evidence
+
+`EXPLAIN (ANALYZE, BUFFERS)` on PostgreSQL 16 and PostGIS 3.7.0 used a sequential
+scan on the empty migrated test table for both query scopes. With the same
+application SQL and a temporary table containing 25,030 synthetic rows, the
+planner selected the `IDX_reports_location` GiST index for both scopes. The
+index applied a bounding-box condition, followed by the exact `ST_DWithin`
+test. The staff query returned 30 rows. The owner-scoped query returned 15 and
+removed 15 through the owner filter before distance sorting. Sequential, index,
+and bitmap scans were enabled throughout. The validation transaction rolled
+back the temporary table and fixtures.
+
+Planner choices depend on table size, spatial distribution, and radius
+selectivity. With dense matches, the query still computes and sorts exact
+distances for qualifying rows before applying the result limit.
 
 Geographic proximity alone does not establish
 that two reports describe the same incident.
@@ -748,7 +765,7 @@ must not be considered a complete backup strategy.
 
 ### Planned
 
-- Report services and endpoints, including coordinate validation and search.
+- Additional report management endpoints and public map visibility.
 - Incident entities and the optional report-to-incident relationship.
 - Evidence uploads and storage integration.
 - AI analysis persistence.
