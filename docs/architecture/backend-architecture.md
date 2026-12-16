@@ -160,10 +160,10 @@ required by the complexity of the module.
 | Auth | Authentication and token management | Planned |
 | Users | User management | Planned |
 | Roles | Role and permission management | Planned |
-| Reports | Citizen report creation, nearby search, and evidence metadata persistence | Implemented |
+| Reports | Citizen report creation, listing, editing, and nearby search | Implemented |
 | Incident Categories | Active category catalog and seed data | Implemented |
 | Incidents | Validated incident management | Planned |
-| Evidence | File uploads and storage integration | Planned |
+| Evidence | Private image uploads and authenticated local streaming | Implemented |
 | Moderation | Report verification and moderation | Planned |
 | Alerts | Community alerts | Planned |
 | AI | AI service integration | Planned |
@@ -172,12 +172,46 @@ required by the complexity of the module.
 `ReportsModule` registers `Report` and `ReportEvidence` with TypeORM.
 `IncidentCategoriesModule` serves the active category catalog. The global
 authentication and permission guards protect the catalog and report creation.
-Nearby search resolves the caller's existing permissions through
-`AuthorizationService` and applies the resulting scope in PostgreSQL before
-limiting the results. Both `reports.read` and `reports.moderate` are required to
-include other owners' exact locations. A caller with either read permission can
-search their own reports. Evidence uploads, public map visibility, and the
-report-to-incident relationship are deferred.
+`ReportAccessPolicy` resolves the caller's permissions through
+`AuthorizationService` for listing, detail, nearby search, updates, and
+evidence. Either report read permission grants access to owned reports. Reading
+across owners requires both `reports.read` and `reports.moderate`. Queries apply
+ownership before returning rows or totals. Report updates and uploads require
+`reports.update_own`, ownership, and `PENDING` status. Moderators use the same
+write rule as citizens. Public map visibility and the report-to-incident
+relationship are deferred.
+
+### Private Evidence Storage
+
+`ReportEvidenceService` uses the injected `EvidenceStorage` interface for
+exclusive storage, authorized stream access, and removal. `LocalEvidenceStorage`
+uses UUID-only keys, private directory and file permissions on POSIX, exclusive
+file creation, and canonical path checks. Read operations reject symlinks and
+non-regular files. The upload parser uses Nest's Express multipart interceptor
+with file, field, and part limits. The outer interceptor also counts request
+bytes, including chunked requests, and limits simultaneous uploads. Image
+handling uses sharp 0.35.6 with libvips, bounded decoding, orientation, and
+metadata-stripping re-encoding. [Nest multipart upload](https://docs.nestjs.com/techniques/file-upload) · [sharp image output](https://sharp.pixelplumbing.com/api-output/#tobuffer)
+
+The endpoint checks authorization before parsing. The service validates and
+stores processed bytes before locking the report row. It then rechecks report
+ownership and status, counts existing images under the same lock, and records
+metadata. Database rollback before commit triggers file cleanup. A failed
+cleanup or an uncertain commit logs a generic reconciliation event. A process
+crash can leave an unreferenced file. Reconciliation should compare persisted
+keys with storage after a grace period and quarantine unreferenced files before
+removal. Operators should also track missing files and back up metadata and
+objects together.
+
+Production deployment still needs isolated image processing, malware scanning,
+storage quotas and backups, distributed throttling, and trustworthy proxy and
+request timeout configuration. File validation and re-encoding address format,
+size, and metadata. Malware scanning provides a separate control.
+
+A future object storage provider can implement the same DI contract using
+conditional writes and private objects. Copy and verify existing files under
+their UUID keys before switching providers, preserve MIME and size metadata,
+and keep download authorization at the API boundary throughout the migration.
 
 ## 7. Dependency Injection
 
@@ -239,7 +273,13 @@ Base path:
 | GET | /api/v1/health | Application and database health |
 | GET | /api/v1/incident-categories | List active incident categories |
 | POST | /api/v1/reports | Create an owned report with a location |
+| GET | /api/v1/reports | List and filter readable reports |
 | GET | /api/v1/reports/nearby | Find reports by distance within the caller's scope |
+| GET | /api/v1/reports/:id | Retrieve a readable report |
+| PATCH | /api/v1/reports/:id | Update an owned pending report |
+| POST | /api/v1/reports/:id/evidences | Attach a private image |
+| GET | /api/v1/reports/:id/evidences | List evidence metadata |
+| GET | /api/v1/reports/:id/evidences/:evidenceId | Stream authorized evidence |
 
 ### HTTP Status Codes
 
@@ -253,6 +293,9 @@ Base path:
 | 403 | Insufficient permissions |
 | 404 | Resource not found |
 | 409 | Resource conflict |
+| 413 | Payload exceeds an upload limit |
+| 415 | Unsupported media type |
+| 429 | Request rate or concurrency limit exceeded |
 | 500 | Internal server error |
 | 503 | Service unavailable |
 

@@ -29,6 +29,19 @@ describe('Environment validation', () => {
   };
 
   describe('Application configuration', () => {
+    it('accepts a private storage path override and rejects relative or root paths', () => {
+      expect(
+        validate({
+          ...validConfig,
+          REPORT_EVIDENCE_STORAGE_ROOT: '/srv/arroyo/evidence',
+        }).REPORT_EVIDENCE_STORAGE_ROOT,
+      ).toBe('/srv/arroyo/evidence');
+      for (const path of ['uploads', '/', '/tmp/..', '/tmp/image\0']) {
+        expect(() =>
+          validate({ ...validConfig, REPORT_EVIDENCE_STORAGE_ROOT: path }),
+        ).toThrow(/REPORT_EVIDENCE_STORAGE_ROOT/);
+      }
+    });
     it('should validate a valid configuration', () => {
       expect(validate(validConfig)).toEqual({
         ...validConfig,

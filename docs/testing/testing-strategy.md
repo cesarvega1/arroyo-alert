@@ -201,6 +201,15 @@ Swagger tests verify the new contracts alongside the existing API checks. The
 records the PostGIS plans from the empty test table and a populated temporary
 sample.
 
+AA-027 through AA-029 validation completed with 773 unit tests and 431
+sequential E2E tests passing. Tests use legitimate JPEG, PNG, and WebP fixtures
+to verify decoding, metadata removal, upload limits, authorization, streaming,
+and temporary storage cleanup. PostgreSQL tests cover scoped pagination and
+filters, a concurrent verification transition, parallel uploads at the evidence
+limit, and filesystem compensation after a database failure. The Swagger suite
+verifies the management and evidence contracts. All four existing migrations
+were present in PostgreSQL 16, and TypeORM's schema comparison found zero changes.
+
 ## 10. Test Execution
 
 Run the following commands from the

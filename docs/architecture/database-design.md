@@ -331,6 +331,16 @@ first is observed by the active category check. If report creation acquires the
 lock first, the deactivation waits and the report retains its category history.
 [PostgreSQL row-level locks](https://www.postgresql.org/docs/16/explicit-locking.html#LOCKING-ROWS)
 
+Editing and evidence creation acquire a `FOR UPDATE` lock on the report and
+check its owner and `PENDING` state inside the transaction. Editing locks the
+report before taking a shared lock on a replacement active category. Report
+creation only locks the category. Listing combines authorized ownership and
+filter predicates with offset pagination and orders by `created_at DESC, id
+DESC`. One `REPEATABLE READ` snapshot covers both page and count queries. The
+existing category, owner, verification, and creation indexes support this API.
+Severity filtering can require a scan of the other qualifying rows. The page
+cap bounds skip work, and separate API requests can observe different snapshots.
+
 Sprint 03 will add `incident_id` as an optional relationship when the incident
 table is available.
 
@@ -346,8 +356,11 @@ Supported evidence may include:
 Each evidence record requires a report, a storage key, a MIME type, a
 non-negative `bigint` file size in bytes, and a `timestamptz` creation timestamp.
 TypeORM returns the file size as a decimal string to preserve 64-bit precision.
-File uploads, object storage, and media validation are deferred to evidence
-management implementation.
+Each UUID storage key refers to one re-encoded private image. The five-file
+ceiling is enforced by counting evidence under the locked parent report in the
+same transaction as insertion. The Postgres and filesystem writes have
+separate lifecycles and use compensating file cleanup and operational
+reconciliation. See [Private Evidence Storage](backend-architecture.md#private-evidence-storage).
 
 ### 6.9 incidents
 
@@ -760,14 +773,15 @@ must not be considered a complete backup strategy.
 - Security entities and refresh token persistence.
 - Incident category catalog and seed.
 - Citizen report and evidence metadata entities with geographic indexing.
+- Scoped report listing, pending owner edits, and private evidence uploads.
 - Database health check.
 - Database integration testing.
 
 ### Planned
 
-- Additional report management endpoints and public map visibility.
+- Public map visibility.
 - Incident entities and the optional report-to-incident relationship.
-- Evidence uploads and storage integration.
+- Cloud evidence storage and production scanning.
 - AI analysis persistence.
 - Moderation history.
 - Community alert persistence.
