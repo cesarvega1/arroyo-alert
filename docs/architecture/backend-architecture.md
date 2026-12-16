@@ -160,8 +160,8 @@ required by the complexity of the module.
 | Auth | Authentication and token management | Planned |
 | Users | User management | Planned |
 | Roles | Role and permission management | Planned |
-| Reports | Citizen report and evidence metadata persistence | Implemented |
-| Incident Categories | Incident category catalog and seed data | Implemented |
+| Reports | Citizen report creation, nearby search, and evidence metadata persistence | Implemented |
+| Incident Categories | Active category catalog and seed data | Implemented |
 | Incidents | Validated incident management | Planned |
 | Evidence | File uploads and storage integration | Planned |
 | Moderation | Report verification and moderation | Planned |
@@ -170,9 +170,14 @@ required by the complexity of the module.
 | Audit | Security and activity audit logs | Planned |
 
 `ReportsModule` registers `Report` and `ReportEvidence` with TypeORM.
-`IncidentCategoriesModule` owns the category catalog. Report creation,
-geographic search, and evidence uploads will be implemented in later tasks.
-Sprint 03 will add the report-to-incident relationship.
+`IncidentCategoriesModule` serves the active category catalog. The global
+authentication and permission guards protect the catalog and report creation.
+Nearby search resolves the caller's existing permissions through
+`AuthorizationService` and applies the resulting scope in PostgreSQL before
+limiting the results. Both `reports.read` and `reports.moderate` are required to
+include other owners' exact locations. A caller with either read permission can
+search their own reports. Evidence uploads, public map visibility, and the
+report-to-incident relationship are deferred.
 
 ## 7. Dependency Injection
 
@@ -232,6 +237,9 @@ Base path:
 |---|---|---|
 | GET | /api/v1 | API information |
 | GET | /api/v1/health | Application and database health |
+| GET | /api/v1/incident-categories | List active incident categories |
+| POST | /api/v1/reports | Create an owned report with a location |
+| GET | /api/v1/reports/nearby | Find reports by distance within the caller's scope |
 
 ### HTTP Status Codes
 
@@ -248,7 +256,9 @@ Base path:
 | 500 | Internal server error |
 | 503 | Service unavailable |
 
-API documentation through Swagger is planned.
+Swagger documents the API in development and testing. See the
+[backend endpoint contracts](../../backend/README.md#citizen-reports-and-geolocation)
+for request examples, permissions, and error responses.
 
 ## 10. Request Lifecycle
 
