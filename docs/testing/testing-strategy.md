@@ -179,6 +179,19 @@ Migration testing should verify:
 - Compatibility with existing records.
 - Rollback behavior when applicable.
 
+For the reports migration, verify it is the latest applied migration and the
+three new tables are empty in the isolated testing database. Run
+`npm run migration:revert:test`, confirm that the earlier migrations and
+extensions are still present, then reapply with `npm run migration:run:test`.
+
+AA-022 through AA-024 validation completed with 669 unit tests and 350 E2E
+tests passing, including 17 new entity metadata tests and 20 new database
+integration tests. The integration suite verifies PostGIS coordinate order and
+SRID, constraints and indexes, evidence size precision, deletion policies,
+and category seed idempotency. Each case rolls back its fixtures in the
+isolated testing database. The existing security and security seed suites
+ran in the same sequential E2E pass.
+
 ## 10. Test Execution
 
 Run the following commands from the

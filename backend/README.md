@@ -94,19 +94,27 @@ The refresh token session tracking migration introduces:
 - Session family indexes.
 - A partial unique index preventing multiple non-revoked tokens within the same family.
 
+`1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
+and `report_evidences`. The tables support report and evidence metadata
+persistence. Report and upload endpoints are planned for later tasks.
+
 ## Database Seeders
 
-Initialize roles and permissions:
+Apply migrations before seeding. The development seed command initializes
+roles, permissions, and the six initial incident categories.
 
 ```bash
 npm run seed
 ```
 
-Initialize the testing database:
+Use the isolated testing database to run the same seeders for tests.
 
 ```bash
 npm run seed:test
 ```
+
+The category seed can be rerun safely. It inserts missing categories and
+preserves existing category UUIDs, descriptions, and activation settings.
 
 ## Running the Application
 
