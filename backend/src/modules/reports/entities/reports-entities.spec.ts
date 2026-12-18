@@ -14,7 +14,7 @@ describe('Report and evidence entity metadata', () => {
   const metadata = getMetadataArgsStorage();
 
   describe.each([
-    [Report, 'reports', 9],
+    [Report, 'reports', 10],
     [ReportEvidence, 'report_evidences', 6],
   ] as const)('%s', (entity, table, columnCount) => {
     it('maps to the expected table with a UUID primary key', () => {

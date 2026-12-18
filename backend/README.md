@@ -105,6 +105,16 @@ The refresh token session tracking migration introduces:
 `1797445383627-CreateReportsTables.ts` creates `incident_categories`, `reports`,
 and `report_evidences`. Report management and evidence uploads use this schema.
 
+`1797552000000-CreateIncidents.ts` adds incidents and a nullable
+`reports.incident_id`. Existing and newly submitted reports remain unassigned.
+Incidents require a category, title, description, longitude-first GeoJSON point
+and explicit severity. Status defaults to `OPEN`. AA-031 adds persistence only.
+Report endpoints, response fields and permissions remain unchanged.
+
+The reports database E2E suite exercises rollback and reapplication in a
+transaction on `arroyo_alert_test`. Reverting this migration discards incidents
+and their links while preserving reports, evidence, categories and security data.
+
 ## Database Seeders
 
 Apply migrations before seeding. The development seed command initializes

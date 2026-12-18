@@ -13,6 +13,7 @@ import {
 import type { Point, Relation } from 'typeorm';
 
 import { IncidentCategory } from '../../incident-categories/entities/incident-category.entity.js';
+import { Incident } from '../../incidents/entities/incident.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { ReportSeverity } from '../enums/report-severity.enum.js';
 import { ReportVerificationStatus } from '../enums/report-verification-status.enum.js';
@@ -42,6 +43,10 @@ export class Report {
   @Index('IDX_reports_category_id')
   @Column({ name: 'category_id', type: 'uuid' })
   categoryId: string;
+
+  @Index('IDX_reports_incident_id')
+  @Column({ name: 'incident_id', type: 'uuid', nullable: true })
+  incidentId: string | null;
 
   @Column({ type: 'text' })
   description: string;
@@ -87,6 +92,16 @@ export class Report {
     foreignKeyConstraintName: 'FK_reports_category_id',
   })
   category: Relation<IncidentCategory>;
+
+  @ManyToOne(() => Incident, (incident) => incident.reports, {
+    nullable: true,
+    onDelete: 'RESTRICT',
+  })
+  @JoinColumn({
+    name: 'incident_id',
+    foreignKeyConstraintName: 'FK_reports_incident_id',
+  })
+  incident: Relation<Incident> | null;
 
   @OneToMany(() => ReportEvidence, (evidence) => evidence.report)
   evidences: Relation<ReportEvidence[]>;
