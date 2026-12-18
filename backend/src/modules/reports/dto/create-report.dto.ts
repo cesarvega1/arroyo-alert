@@ -1,15 +1,18 @@
 import { z } from 'zod';
 
+import {
+  latitudeSchema,
+  longitudeSchema,
+} from '../../../common/validation/coordinates.schema.js';
+export {
+  MAX_LATITUDE,
+  MAX_LONGITUDE,
+  latitudeSchema,
+  longitudeSchema,
+} from '../../../common/validation/coordinates.schema.js';
+
 export const MIN_REPORT_DESCRIPTION_LENGTH = 10;
 export const MAX_REPORT_DESCRIPTION_LENGTH = 1000;
-export const MAX_LATITUDE = 90;
-export const MAX_LONGITUDE = 180;
-
-export const latitudeSchema = z.number().min(-MAX_LATITUDE).max(MAX_LATITUDE);
-export const longitudeSchema = z
-  .number()
-  .min(-MAX_LONGITUDE)
-  .max(MAX_LONGITUDE);
 
 export const createReportSchema = z.strictObject({
   categoryId: z.uuid(),

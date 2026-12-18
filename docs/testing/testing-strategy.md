@@ -335,10 +335,20 @@ They will evolve as new features are implemented.
 
 ### Incident Management
 
-- Report association.
-- Incident status transitions.
-- Geographic queries.
-- Severity management.
+Unit tests cover permission revocation, strict input validation, category
+availability, field mapping, error handling and every combination of current
+state and lifecycle operation.
+
+The service integration suite checks the test database and user before
+creating fixtures. It verifies PostGIS persistence, report and evidence
+preservation, and rollback after a simulated post-update failure. Concurrent
+tests synchronize two transactions on distinct PostgreSQL backend processes.
+They verify that only one resolution succeeds, conflicting operations leave
+a consistent state and independent partial edits both survive.
+
+Run `npm run migration:run:test` followed by `npm run test:e2e` in the backend
+directory. To focus on the service, run
+`npm run test:e2e -- test/incidents-service.e2e-spec.ts`.
 
 ### Artificial Intelligence
 

@@ -162,7 +162,7 @@ required by the complexity of the module.
 | Roles and permissions | Granular permission catalog, role assignments, and access evaluation | Implemented |
 | Reports | Citizen report creation, listing, editing, and nearby search | Implemented |
 | Incident Categories | Active category catalog and seed data | Implemented |
-| Incidents | Incident persistence and optional report associations | Implemented (AA-031) |
+| Incidents | Incident persistence, authorized edits and lifecycle | Implemented (AA-031, AA-032) |
 | Evidence | Private image uploads and authenticated local streaming | Implemented |
 | Moderation | Report verification and moderation | Planned |
 | Alerts | Community alerts | Planned |
@@ -185,8 +185,26 @@ Nest loads it through `autoLoadEntities` and the CLI discovers the compiled
 entity through the existing `modules/**/*.entity.js` glob. Categories expose
 their incidents and incidents expose their reports through inverse relations.
 Report creation leaves the optional incident reference unset. These relations
-load only on request. AA-031 adds no controller, assignment service or
-permission changes.
+load only on request.
+
+`IncidentsModule` imports `AuthModule` and exports `IncidentsService`.
+The caller comes from the authenticated server context. Each write retrieves
+effective permissions through `AuthorizationService` using the caller's role ID
+before opening a transaction. The service ignores permission claims in the
+caller and rejects extra payload fields. The existing `incidents.read` grant
+alone authorizes no writes.
+
+Creation requires `incidents.create`. Edits and activation require
+`incidents.update`. Resolution and closure require `incidents.resolve`.
+One transition table pairs each target state with its only valid predecessor
+and required permission. Invalid transitions and edits after resolution raise
+a conflict. Unexpected errors retain their cause internally and return a
+generic server error.
+
+The service maps validated fields explicitly and returns a response without
+relations. The [backend README](../../backend/README.md#incident-management-service-aa-032)
+lists the input limits. HTTP routes, report assignment, geographic grouping,
+alerts and full audit history remain outside this service.
 
 Authentication resolves the active user for each protected request. Report
 permissions are evaluated against the database at request time. Evidence upload
