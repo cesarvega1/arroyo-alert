@@ -625,6 +625,30 @@ distances for qualifying rows before applying the result limit.
 Geographic proximity alone does not establish
 that two reports describe the same incident.
 
+### Incident suggestions and association integrity (AA-033)
+
+The parameterized candidate query builds a WGS 84 origin with
+`ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)::geography`.
+For report searches, `ST_X` and `ST_Y` extract the stored coordinates.
+`ST_DWithin` filters the indexed incident geography in meters and allows
+PostgreSQL to use `IDX_incidents_location` (GiST). `ST_Distance` ranks
+matching OPEN and ACTIVE incidents of the same category, with ascending UUID
+as the tie-breaker. The database applies the result limit after ordering.
+
+Confirmation runs at READ COMMITTED. The transaction locks the incident
+first and then the report with FOR UPDATE. It checks the current state,
+VERIFIED status and category, then calls `ST_DWithin` on both stored points
+with a server limit of 2,000 meters. Only an unassigned report receives
+a new `incident_id` and a server-managed update timestamp. Repeating the
+same eligible association leaves timestamps untouched.
+
+Incident edits hold the same incident lock while checking linked reports
+through `reports.incident_id`. Actual changes to category or point are blocked
+when links exist. An unchanged point is compared against stored coordinates
+without GeoJSON rounding. Citizen edits require PENDING, so they cannot
+move a VERIFIED report. Future verification corrections and reassignment
+must preserve this invariant and lock order.
+
 ## 11. Database Indexing
 
 The initial indexing strategy includes:

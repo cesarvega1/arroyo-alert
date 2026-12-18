@@ -350,6 +350,22 @@ Run `npm run migration:run:test` followed by `npm run test:e2e` in the backend
 directory. To focus on the service, run
 `npm run test:e2e -- test/incidents-service.e2e-spec.ts`.
 
+### Report association and spatial suggestions
+
+Grouping unit tests cover effective permission combinations, revocation,
+strict identifiers and limits, SQL parameters, lock order and explicit
+confirmation. The incident service integration suite creates VERIFIED
+fixtures directly on the isolated database. It checks distances in meters,
+radius and result limits, UUID tie-breaking, duplicate exclusion, read-only
+suggestions and preservation of report fields and evidence. A post-update
+failure verifies rollback.
+
+Two independent PostgreSQL sessions compete for one report and race
+association against resolution, category changes and relocation. The tests
+check the final rows for consistency whichever transaction acquires the lock
+first. If association commits first, resolution may follow and retain the
+link. If resolution commits first, the new link must be rejected.
+
 ### Artificial Intelligence
 
 - Invalid provider responses.

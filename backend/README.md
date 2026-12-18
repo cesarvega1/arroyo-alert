@@ -146,6 +146,40 @@ server, timestamps and report links. Responses contain the incident UUID,
 the six fields above, status, ISO creation and update times, and a nullable
 ISO resolution time. Changes never publish alerts or modify reports.
 
+## Report association and spatial suggestions (AA-033)
+
+`IncidentGroupingService` exposes three internal methods. The first argument
+is always the authenticated caller, separate from the strictly validated input.
+
+| Method after the caller argument | Required effective permissions |
+|---|---|
+| `suggestForReport(reportId, options)` | `reports.read`, `reports.moderate`, `incidents.read` |
+| `suggestDuplicates(input)` | `incidents.read` and either `incidents.create` or `incidents.update` |
+| `associate(input)` | `reports.read`, `reports.moderate`, `incidents.update` |
+
+Report suggestions use the stored point and category of a VERIFIED, unassigned
+report. Duplicate searches require a category UUID, numeric latitude (-90 to
+90) and longitude (-180 to 180). An optional `excludeIncidentId` UUID omits
+the incident under review. Both searches accept numeric `radiusMeters`
+(default 500, greater than 0 and at most 2,000) and integer `limit` (default
+20, range 1–100). These are MVP search limits without scientific validation
+as flood thresholds.
+
+Results contain only the incident ID, category ID, title, status, severity,
+latitude, longitude and `distanceMeters`. Candidates must be OPEN or ACTIVE
+and in the same category. Proximity alone cannot establish that two observations
+describe the same event. Neither search writes data, merges incidents or blocks
+creation.
+
+After a human reviews the evidence, pass `{ reportId, incidentId, confirmed: true }`
+with both UUIDs. Confirmation rechecks eligibility and enforces a fixed
+2,000-meter maximum against the stored points. An authorized retry for the
+same eligible pair returns the two IDs without another update. An existing
+link to another incident is a conflict. Linked incidents retain their category
+and position, while title, description and severity remain editable in OPEN
+and ACTIVE. Controlled correction, unlinking, reassignment and report
+moderation workflows are deferred.
+
 ## Database Seeders
 
 Apply migrations before seeding. The development seed command initializes

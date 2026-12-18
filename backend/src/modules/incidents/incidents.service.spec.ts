@@ -52,7 +52,8 @@ describe('IncidentsService', () => {
   const save = vi.fn();
   const update = vi.fn();
   const findOneByOrFail = vi.fn();
-  const manager = { findOne, save, update, findOneByOrFail };
+  const query = vi.fn();
+  const manager = { findOne, save, update, findOneByOrFail, query };
   const transaction = vi.fn();
   const getAuthorizationContext = vi.fn();
   const service = new IncidentsService(
@@ -62,6 +63,7 @@ describe('IncidentsService', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    query.mockResolvedValue([{ conflict: false }]);
     getAuthorizationContext.mockResolvedValue({
       permissions: Object.values(PermissionName),
     });
@@ -378,6 +380,40 @@ describe('IncidentsService', () => {
       );
     },
   );
+
+  it.each([{ categoryId: randomUUID() }, { longitude: 0, latitude: 0 }])(
+    'rejects incompatible changes to grouped incidents %j',
+    async (patch) => {
+      query.mockResolvedValue([{ conflict: true }]);
+      await expect(service.update(caller, id, patch)).rejects.toThrow(
+        ConflictException,
+      );
+      expect(findOne).toHaveBeenCalledBefore(query);
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('allows unchanged grouping fields and information edits', async () => {
+    await service.update(caller, id, {
+      ...input,
+      title: 'New title',
+      description: 'New description',
+      severity: IncidentSeverity.LOW,
+    });
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('r.incident_id'),
+      [id, false, input.longitude, input.latitude],
+    );
+    expect(update).toHaveBeenCalledWith(
+      Incident,
+      id,
+      expect.objectContaining({
+        title: 'New title',
+        description: 'New description',
+        severity: IncidentSeverity.LOW,
+      }),
+    );
+  });
 
   it('preserves intentional exceptions', async () => {
     const error = new ForbiddenException('Access denied');
