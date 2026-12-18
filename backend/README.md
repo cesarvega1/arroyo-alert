@@ -115,6 +115,37 @@ The reports database E2E suite exercises rollback and reapplication in a
 transaction on `arroyo_alert_test`. Reverting this migration discards incidents
 and their links while preserving reports, evidence, categories and security data.
 
+## Incident management service (AA-032)
+
+`IncidentsService` accepts a trusted authenticated caller separately from the
+input. It checks current database permissions on every call. The module exposes
+these operations internally. There are no incident HTTP routes yet.
+
+| Method | Required permission | Allowed change |
+|---|---|---|
+| `create` | `incidents.create` | Start in OPEN with no resolution time |
+| `update` | `incidents.update` | Edit information in OPEN or ACTIVE |
+| `activate` | `incidents.update` | OPEN to ACTIVE |
+| `resolve` | `incidents.resolve` | ACTIVE to RESOLVED, recording server time |
+| `close` | `incidents.resolve` | RESOLVED to CLOSED, keeping the resolution time |
+
+Creation requires all six fields below. A partial update requires at least one
+field and must include both coordinates when moving the point.
+
+| Field | Validation |
+|---|---|
+| `categoryId` | UUID of an active category on creation or reassignment |
+| `title` | 3–150 characters after trimming |
+| `description` | 10–1,000 characters after trimming |
+| `severity` | LOW, MEDIUM, HIGH or CRITICAL |
+| `latitude` | Number from -90 to 90 inclusive |
+| `longitude` | Number from -180 to 180 inclusive |
+
+Strict Zod schemas reject extra fields, including status, IDs managed by the
+server, timestamps and report links. Responses contain the incident UUID,
+the six fields above, status, ISO creation and update times, and a nullable
+ISO resolution time. Changes never publish alerts or modify reports.
+
 ## Database Seeders
 
 Apply migrations before seeding. The development seed command initializes

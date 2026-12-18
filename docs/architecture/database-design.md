@@ -387,6 +387,18 @@ duplicate information and improves monitoring.
 An incident maintains its own lifecycle and severity,
 independent of individual report verification.
 
+AA-032 uses READ COMMITTED transactions. Creation and category changes take
+a shared row lock on the active category so it cannot be deactivated during
+the write. Edits and transitions first lock the incident with FOR UPDATE.
+A competing writer waits and then checks the latest committed state.
+
+The service permits OPEN to ACTIVE, ACTIVE to RESOLVED and RESOLVED to CLOSED.
+Only the first two states allow information edits. Resolution writes status
+and the server-generated resolution time in one update. Closure changes status
+and leaves the original resolution time intact. The database CHECK limits
+the status vocabulary. The service enforces transition order. No operation
+deletes incidents or changes existing reports and evidence.
+
 ### 6.10 ai_analyses
 
 Stores AI-assisted analysis results.
