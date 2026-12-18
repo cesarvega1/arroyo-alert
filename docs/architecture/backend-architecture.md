@@ -162,7 +162,7 @@ required by the complexity of the module.
 | Roles and permissions | Granular permission catalog, role assignments, and access evaluation | Implemented |
 | Reports | Citizen report creation, listing, editing, and nearby search | Implemented |
 | Incident Categories | Active category catalog and seed data | Implemented |
-| Incidents | Incident persistence, authorized edits and lifecycle | Implemented (AA-031, AA-032) |
+| Incidents | Persistence, lifecycle, spatial suggestions and confirmed report links | Implemented (AA-031 through AA-033) |
 | Evidence | Private image uploads and authenticated local streaming | Implemented |
 | Moderation | Report verification and moderation | Planned |
 | Alerts | Community alerts | Planned |
@@ -203,8 +203,21 @@ generic server error.
 
 The service maps validated fields explicitly and returns a response without
 relations. The [backend README](../../backend/README.md#incident-management-service-aa-032)
-lists the input limits. HTTP routes, report assignment, geographic grouping,
-alerts and full audit history remain outside this service.
+lists the input limits.
+
+`IncidentGroupingService` handles read-only suggestions and explicit
+association separately. It resolves current database permissions before
+looking up resources. Report suggestions require report read and moderation
+plus incident read. Association requires report read and moderation plus
+incident update. Duplicate searches require incident read plus create or
+update. Only the authenticated server context supplies the role ID.
+
+The association operation requires a human decision expressed by the literal
+boolean `confirmed: true`. No candidate list grants authority to write. Invalid
+input produces 400, denied access 403, missing resources 404 and incompatible
+states, links, categories or distances 409. Unexpected failures produce a
+generic 500 with the cause retained internally. HTTP routes, automatic
+grouping, moderation, reassignment and full audit history remain deferred.
 
 Authentication resolves the active user for each protected request. Report
 permissions are evaluated against the database at request time. Evidence upload

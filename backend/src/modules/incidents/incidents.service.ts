@@ -108,7 +108,18 @@ export class IncidentsService {
           latitude,
           longitude,
         } = result.data;
-        if (categoryId !== undefined && categoryId !== incident.categoryId) {
+        const changesCategory =
+          categoryId !== undefined && categoryId !== incident.categoryId;
+        if (changesCategory || longitude !== undefined) {
+          await this.checkGrouping(
+            manager,
+            incident.id,
+            changesCategory,
+            longitude,
+            latitude,
+          );
+        }
+        if (changesCategory) {
           await this.requireActiveCategory(manager, categoryId);
         }
         await manager.update(Incident, incident.id, {
@@ -172,6 +183,32 @@ export class IncidentsService {
     });
     if (!incident) throw new NotFoundException('Incident not found');
     return incident;
+  }
+
+  private async checkGrouping(
+    manager: EntityManager,
+    id: string,
+    changesCategory: boolean,
+    longitude?: number,
+    latitude?: number,
+  ): Promise<void> {
+    // Compare the stored point directly to avoid rounding through GeoJSON.
+    const [result] = await manager.query<{ conflict: boolean }[]>(
+      `
+      SELECT EXISTS (
+        SELECT 1 FROM incidents i
+        WHERE i.id = $1::uuid
+          AND ($2::boolean OR ST_X(i.location::geometry) <> $3::double precision
+               OR ST_Y(i.location::geometry) <> $4::double precision)
+          AND EXISTS (SELECT 1 FROM reports r WHERE r.incident_id = i.id)
+      ) AS conflict`,
+      [id, changesCategory, longitude ?? null, latitude ?? null],
+    );
+    if (result.conflict) {
+      throw new ConflictException(
+        'Cannot change category or location with assigned reports',
+      );
+    }
   }
 
   private async requireActiveCategory(
