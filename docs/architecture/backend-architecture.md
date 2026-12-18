@@ -162,7 +162,7 @@ required by the complexity of the module.
 | Roles and permissions | Granular permission catalog, role assignments, and access evaluation | Implemented |
 | Reports | Citizen report creation, listing, editing, and nearby search | Implemented |
 | Incident Categories | Active category catalog and seed data | Implemented |
-| Incidents | Validated incident management | Planned |
+| Incidents | Incident persistence and optional report associations | Implemented (AA-031) |
 | Evidence | Private image uploads and authenticated local streaming | Implemented |
 | Moderation | Report verification and moderation | Planned |
 | Alerts | Community alerts | Planned |
@@ -178,8 +178,15 @@ evidence. Either report read permission grants access to owned reports. Reading
 across owners requires both `reports.read` and `reports.moderate`. Queries apply
 ownership before returning rows or totals. Report updates and uploads require
 `reports.update_own`, ownership, and `PENDING` status. Moderators use the same
-write rule as citizens. Public map visibility and the report-to-incident
-relationship are deferred.
+write rule as citizens. Public map visibility remains deferred.
+
+`IncidentsModule` registers `Incident` through `TypeOrmModule.forFeature`.
+Nest loads it through `autoLoadEntities` and the CLI discovers the compiled
+entity through the existing `modules/**/*.entity.js` glob. Categories expose
+their incidents and incidents expose their reports through inverse relations.
+Report creation leaves the optional incident reference unset. These relations
+load only on request. AA-031 adds no controller, assignment service or
+permission changes.
 
 Authentication resolves the active user for each protected request. Report
 permissions are evaluated against the database at request time. Evidence upload

@@ -18,7 +18,7 @@ The database architecture is designed to support:
 - Activity and security audit logs.
 
 This document describes the MVP database model. The security tables,
-incident categories, citizen reports, and report evidence metadata are
+incidents, incident categories, citizen reports, and report evidence metadata are
 implemented through versioned TypeORM migrations.
 
 ## 2. Database Technologies
@@ -62,8 +62,7 @@ Production infrastructure will be defined separately.
 
 ## 5. Entity Relationship Diagram
 
-The diagram shows the full MVP model. The optional `reports.incident_id`
-column, foreign key, and index are deferred to Sprint 03.
+The diagram shows the full MVP model, including planned tables.
 
 ```mermaid
 erDiagram
@@ -341,8 +340,8 @@ existing category, owner, verification, and creation indexes support this API.
 Severity filtering can require a scan of the other qualifying rows. The page
 cap bounds skip work, and separate API requests can observe different snapshots.
 
-Sprint 03 will add `incident_id` as an optional relationship when the incident
-table is available.
+`incident_id` is a nullable UUID. Existing and new reports start unassigned.
+`FK_reports_incident_id` restricts deletion of an incident while reports refer to it.
 
 ### 6.8 report_evidences
 
@@ -369,8 +368,15 @@ retains the file for later reconciliation to avoid deleting committed evidence.
 
 ### 6.9 incidents
 
-Represents consolidated events associated with
-one or more citizen reports.
+Each incident has a generated UUID, a required category, a title, a description
+and a point location. It can group zero or more reports. `FK_incidents_category_id`
+restricts deletion of referenced categories.
+
+`CK_incidents_severity` requires an explicit LOW, MEDIUM, HIGH or CRITICAL value
+together with the column's NOT NULL constraint. `CK_incidents_status` allows
+OPEN (default), ACTIVE, RESOLVED and CLOSED. Both use varchar columns.
+Creation and update timestamps default to the current time. TypeORM maintains
+`updated_at` on updates. The nullable `resolved_at` starts unset.
 
 Multiple reports may describe the same real-world
 flooding event.
@@ -538,10 +544,9 @@ metadata. That cascade affects database rows only.
 PostGIS enables geographic data storage and
 location-based queries.
 
-Report locations use `geography(Point, 4326)`. Incident locations will use the
-same type.
+Report and incident locations use `geography(Point, 4326)`.
 
-SRID 4326 represents WGS 84. TypeORM maps report locations to GeoJSON `Point`
+SRID 4326 represents WGS 84. TypeORM maps both locations to GeoJSON `Point`
 values with `[longitude, latitude]` coordinate order.
 
 Example:
@@ -622,9 +627,10 @@ The initial indexing strategy includes:
 | reports | location | GiST |
 | reports | user_id | B-tree |
 | reports | category_id | B-tree |
-| reports | incident_id | B-tree, deferred to Sprint 03 |
+| reports | incident_id | B-tree |
 | reports | verification_status | B-tree |
 | reports | created_at | B-tree |
+| incidents | category_id | B-tree |
 | incidents | location | GiST |
 | incidents | status | B-tree |
 | incidents | created_at | B-tree |
@@ -726,6 +732,11 @@ in dependency order and preserves the earlier schema and extensions. Reverting
 the migration discards the rows in those tables, so rollback validation uses
 the isolated testing database before seeding it.
 
+`1797552000000-CreateIncidents.ts` adds `incidents` and the nullable report
+reference without a backfill. Rollback drops the reference (including its
+index and constraint) before dropping incidents. This discards incident data
+and assignments but preserves the earlier tables and their rows.
+
 Executed migrations are tracked through:
 
 `typeorm_migrations`
@@ -779,13 +790,13 @@ must not be considered a complete backup strategy.
 - Incident category catalog and seed.
 - Citizen report and evidence metadata entities with geographic indexing.
 - Scoped report listing, pending owner edits, and private evidence uploads.
+- Incident entities and the optional report-to-incident relationship.
 - Database health check.
 - Database integration testing.
 
 ### Planned
 
 - Public map visibility.
-- Incident entities and the optional report-to-incident relationship.
 - Cloud evidence storage and production scanning.
 - AI analysis persistence.
 - Moderation history.

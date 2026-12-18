@@ -1,6 +1,7 @@
 import { Entity, PrimaryGeneratedColumn, Column, OneToMany } from 'typeorm';
 import type { Relation } from 'typeorm';
 
+import { Incident } from '../../incidents/entities/incident.entity.js';
 import { Report } from '../../reports/entities/report.entity.js';
 
 @Entity('incident_categories')
@@ -27,6 +28,9 @@ export class IncidentCategory {
     default: true,
   })
   isActive: boolean;
+
+  @OneToMany(() => Incident, (incident) => incident.category)
+  incidents: Relation<Incident[]>;
 
   @OneToMany(() => Report, (report) => report.category)
   reports: Relation<Report[]>;

@@ -15,8 +15,11 @@ import {
 
 import { AppModule } from '../src/app.module.js';
 import { CreateReportsTables1797445383627 } from '../src/database/migrations/1797445383627-CreateReportsTables.js';
+import { CreateIncidents1797552000000 } from '../src/database/migrations/1797552000000-CreateIncidents.js';
 import { seedIncidentCategories } from '../src/database/seeds/incident-categories.seed.js';
 import { IncidentCategory } from '../src/modules/incident-categories/entities/incident-category.entity.js';
+import { Incident } from '../src/modules/incidents/entities/incident.entity.js';
+import { IncidentSeverity } from '../src/modules/incidents/enums/incident-severity.enum.js';
 import { ReportEvidence } from '../src/modules/reports/entities/report-evidence.entity.js';
 import { Report } from '../src/modules/reports/entities/report.entity.js';
 import { ReportSeverity } from '../src/modules/reports/enums/report-severity.enum.js';
@@ -269,6 +272,199 @@ describe('Reports database (integration)', () => {
     await expect(deletion).rejects.toMatchObject({
       driverError: { code: '23503', constraint },
     });
+  });
+
+  describe('Incidents', () => {
+    async function createIncident() {
+      const category = await createCategory();
+      return queryRunner.manager.save(Incident, {
+        categoryId: category.id,
+        title: 'Flooding',
+        description: 'Water covering a street.',
+        location: LOCATION,
+        severity: IncidentSeverity.HIGH,
+      });
+    }
+
+    it('registers the migration and indexes the spatial and lookup columns', async () => {
+      expect(
+        await queryRunner.query('SELECT name FROM typeorm_migrations'),
+      ).toContainEqual({
+        name: new CreateIncidents1797552000000().name,
+      });
+      const indexes: { indexname: string; indexdef: string }[] =
+        await queryRunner.query(
+          "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename IN ('incidents', 'reports')",
+        );
+      for (const [table, column, method] of [
+        ['incidents', 'category_id', 'btree'],
+        ['incidents', 'status', 'btree'],
+        ['incidents', 'created_at', 'btree'],
+        ['incidents', 'location', 'gist'],
+        ['reports', 'incident_id', 'btree'],
+      ]) {
+        expect(indexes).toContainEqual({
+          indexname: `IDX_${table}_${column}`,
+          indexdef: expect.stringContaining(
+            `.${table} USING ${method} (${column})`,
+          ),
+        });
+      }
+    });
+
+    it('loads both sides of the associations and preserves independent defaults', async () => {
+      const { manager } = queryRunner;
+      const { id, categoryId } = await createIncident();
+      const report = await manager.save(Report, {
+        ...(await createReportData()),
+        categoryId,
+      });
+      expect(
+        await manager.findOneOrFail(Report, {
+          where: { id: report.id },
+          relations: { incident: true },
+        }),
+      ).toMatchObject({ incidentId: null, incident: null });
+      await manager.update(Report, report.id, { incidentId: id });
+      const category = await manager.findOneOrFail(IncidentCategory, {
+        where: { id: categoryId },
+        relations: {
+          incidents: { category: true, reports: { incident: true } },
+        },
+      });
+      expect(category.incidents).toMatchObject([
+        {
+          id,
+          category: { id: categoryId },
+          location: LOCATION,
+          severity: 'HIGH',
+          status: 'OPEN',
+          createdAt: expect.any(Date),
+          updatedAt: expect.any(Date),
+          resolvedAt: null,
+          reports: [
+            {
+              id: report.id,
+              incident: { id },
+              severity: null,
+              verificationStatus: 'PENDING',
+            },
+          ],
+        },
+      ]);
+      expect(
+        await queryRunner.query(
+          'SELECT ST_X(location::geometry) AS lon, ST_Y(location::geometry) AS lat, ST_SRID(location) AS srid FROM incidents WHERE id = $1',
+          [id],
+        ),
+      ).toEqual([{ lon: -74.7813, lat: 10.9685, srid: 4326 }]);
+    });
+
+    it('requires an explicit severity', async () => {
+      const category = await createCategory();
+      await expect(
+        queryRunner.manager.insert(Incident, {
+          categoryId: category.id,
+          title: 'Flood',
+          description: 'Water',
+          location: LOCATION,
+        }),
+      ).rejects.toMatchObject({ code: '23502', column: 'severity' });
+    });
+
+    it.each(['severity', 'status'])('rejects an unknown %s', async (column) => {
+      const { id } = await createIncident();
+      await expect(
+        queryRunner.query(
+          `UPDATE incidents SET "${column}" = 'UNKNOWN' WHERE id = $1`,
+          [id],
+        ),
+      ).rejects.toMatchObject({
+        code: '23514',
+        constraint: `CK_incidents_${column}`,
+      });
+    });
+
+    it.each(['missing parent', 'delete parent'])(
+      'protects the incident category FK (%s)',
+      async (action) => {
+        const { id, categoryId } = await createIncident();
+        await expect(
+          action === 'missing parent'
+            ? queryRunner.manager.update(Incident, id, {
+                categoryId: randomUUID(),
+              })
+            : queryRunner.manager.delete(IncidentCategory, categoryId),
+        ).rejects.toMatchObject({
+          code: '23503',
+          constraint: 'FK_incidents_category_id',
+        });
+      },
+    );
+
+    it.each(['missing parent', 'delete parent'])(
+      'protects the report incident FK (%s)',
+      async (action) => {
+        const { manager } = queryRunner;
+        const { id } = await createIncident();
+        const report = await manager.save(Report, {
+          ...(await createReportData()),
+          incidentId: id,
+        });
+        await expect(
+          action === 'missing parent'
+            ? manager.update(Report, report.id, { incidentId: randomUUID() })
+            : manager.delete(Incident, id),
+        ).rejects.toMatchObject({
+          code: '23503',
+          constraint: 'FK_reports_incident_id',
+        });
+      },
+    );
+
+    it(
+      'preserves existing report data across rollback and reapplication',
+      { timeout: 30000 },
+      async () => {
+        // DDL runs inside the same rolled-back transaction as the fixtures.
+        const migration = new CreateIncidents1797552000000();
+        const { manager } = queryRunner;
+        const data = await createReportData();
+        const report = await manager.save(Report, data);
+        const evidence = await manager.save(ReportEvidence, {
+          reportId: report.id,
+          storageKey: 'test/photo.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: '120',
+        });
+        const snapshot = () =>
+          queryRunner.query(
+            `
+        SELECT to_jsonb(r) - 'incident_id' AS report, to_jsonb(e) AS evidence,
+               to_jsonb(c) AS category, u.id AS user_id, roles.id AS role_id
+        FROM reports r JOIN report_evidences e ON e.report_id = r.id
+        JOIN incident_categories c ON c.id = r.category_id
+        JOIN users u ON u.id = r.user_id JOIN roles ON roles.id = u.role_id
+        WHERE e.id = $1`,
+            [evidence.id],
+          );
+        const before: unknown[] = await snapshot();
+        expect(before).toHaveLength(1);
+        const incident = await createIncident();
+        await manager.update(Report, report.id, { incidentId: incident.id });
+        await migration.down(queryRunner);
+        expect(await snapshot()).toEqual(before);
+        expect(await queryRunner.hasTable('incidents')).toBe(false);
+        expect(await queryRunner.hasColumn('reports', 'incident_id')).toBe(
+          false,
+        );
+        await migration.up(queryRunner);
+        expect(await snapshot()).toEqual(before);
+        expect(
+          await manager.findOneByOrFail(Report, { id: report.id }),
+        ).toMatchObject({ ...data, incidentId: null });
+      },
+    );
   });
 
   describe('Evidence', () => {

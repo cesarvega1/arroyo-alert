@@ -10,6 +10,7 @@ import { PermissionsModule } from './modules/permissions/permissions.module.js';
 import { UsersModule } from './modules/users/users.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { IncidentCategoriesModule } from './modules/incident-categories/incident-categories.module.js';
+import { IncidentsModule } from './modules/incidents/incidents.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 
 import { validate } from './config/validators/env.validation.js';
@@ -37,6 +38,7 @@ import refreshTokenConfig from './config/configuration/refresh-token.config.js';
     UsersModule,
     AuthModule,
     IncidentCategoriesModule,
+    IncidentsModule,
     ReportsModule,
   ],
 
